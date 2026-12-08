@@ -13,11 +13,11 @@ Otomasyon ajansları ve freelancer'lar için **kendi sunucunda, tek dosyada çal
 Kaynaklar: n8n.io/pricing, make.com/pricing, zapier.com/pricing ve bunları Eylül–Aralık 2026 arasında kontrol eden bağımsız karşılaştırmalar.
 
 ## Fark yarattığımız 5 nokta
-1. **Kurulum = tek dosya.** 14 MB, Docker bile gerekmez. Ajans müşterinin 5 dolarlık sunucusuna kurar ve geçer. Ölçülen değerler: boşta 8 MB RAM, saniyede yaklaşık 600 çalıştırma.
+1. **Kurulum = tek dosya.** Yaklaşık 16 MB, Docker bile gerekmez. Ajans müşterinin 5 dolarlık sunucusuna kurar ve geçer. Ölçülen değerler: ~13 MB RAM, saniyede yaklaşık 600 çalıştırma.
 2. **Adil fiyat.** Çalıştırma ya da adım başına ücret yok. Sunucu başına sabit lisans alıyoruz, çünkü müşterinin ödediği para sunucunun kendisi.
 3. **Beyaz etiket.** Ajans kendi logosu ve markasıyla müşteriye satar. n8n ve Make bunu ucuza vermiyor. Ajansın gerçek ihtiyacı bu.
 4. **Yapay zekâ sağlayıcısından bağımsız.** OpenAI, Anthropic, yerel Ollama ve Groq aynı adımdan çalışıyor. Gizli verisi olan müşteri (hastane, hukuk bürosu) yerel modelle çalıştırabilir. KVKK ve GDPR satışında bu önemli bir argüman.
-5. **Güvenli betik.** Kod adımı sınırlandırılmış bir sandbox'ta (Rhai) çalışıyor. Sırlar workflow'a yazılmıyor, sadece sunucu ortam değişkenlerinden okunuyor.
+5. **n8n kullanıcısı yabancılık çekmez.** Editör n8n gibi: soldan sağa akış, üç panelli adım ekranı, alanı sürükleyip bırakma, `{{ $json.x }}` ifadeleri. Kod adımı sandbox'ta (Rhai) çalışıyor, kimlik bilgileri AES-256 ile şifreli.
 
 ## Kime satıyoruz (sırayla)
 1. **Otomasyon freelancer'ları ve ajansları.** Upwork'te "n8n/Make expert" diye iş alan binlerce kişi var. Onlara "müşterine kendi markanla kur" lisansı satıyoruz.
@@ -35,10 +35,10 @@ Kaynaklar: n8n.io/pricing, make.com/pricing, zapier.com/pricing ve bunları Eyl�
 Lisans önerisi: Çekirdek **AGPL-3.0**, beyaz etiket ve ekip özellikleri ticari lisans. Böylece "gerçek açık kaynak" diyebiliriz, ama büyük bir şirket kodu alıp bulut hizmeti olarak satamaz.
 
 ## 90 günlük yol haritası
-- **Ay 1:** Şifreli kimlik bilgisi kasası, OAuth bağlantıları (Google, Slack), araç çağırabilen AI Agent adımı, 20 hazır şablon.
+- **Ay 1 (kısmen yapıldı):** Şifreli kimlik bilgisi kasası ✔, araç çağıran ve hafızalı AI Agent ✔, 12 uygulama adımı ✔. Kalan: OAuth bağlantıları (Google, Slack), uygulama adımlarını gerçek hesaplarla test, 20 hazır şablon.
 - **Ay 2:** n8n workflow içe aktarıcı (geçişi kolaylaştırmak için en güçlü silah), çoklu kullanıcı, beyaz etiket teması.
 - **Ay 3:** GitHub'da açık kaynak lansmanı, Product Hunt ve Hacker News'te "Show HN", ilk 10 ajansla ücretli pilot.
 
 ## Dürüst riskler
-- n8n'in yüzlerce hazır entegrasyonu var, bizde HTTP adımı var. Bu açığı **şablonlar ve n8n içe aktarıcıyla** kapatacağız. Her servis için ayrı eklenti yazmayacağız.
+- n8n'in yüzlerce hazır entegrasyonu var, bizde 12 uygulama adımı ve HTTP adımı var. Bu açığı **şablonlar ve n8n içe aktarıcıyla** kapatacağız. Her servis için ayrı eklenti yazmayacağız.
 - Tek kişilik bir ekibin destek yükü büyük. Bu yüzden önce az sayıda ve ücretli ajansla başlıyoruz.

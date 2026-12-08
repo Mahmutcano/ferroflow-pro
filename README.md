@@ -1,26 +1,41 @@
 # Ferroflow
 
-**AI workflow automation in a single Rust binary.** A self-hosted alternative to n8n, Make and Zapier: visual editor, webhooks, schedules, LLM steps, branching, retries and full run history. No Node.js, no Redis and no Postgres are needed to get started.
+**AI workflow automation in a single Rust binary.** A self-hosted alternative to n8n, Make and Zapier with an n8n-style editor: left-to-right canvas, a three-panel step editor with drag-and-drop expressions, AI agents with tools and memory, encrypted credentials and ready-made app steps. No Node.js, no Redis and no Postgres are needed to get started.
 
 ```
-┌──────────┐    ┌──────────────┐    ┌────────┐   true  ┌──────────────┐
-│ Webhook  │ ─▶ │ AI model     │ ─▶ │  If    │ ──────▶ │ HTTP request │
-└──────────┘    │ (JSON mode)  │    └────────┘  false  └──────────────┘
-                └──────────────┘         └──────────▶  Respond to webhook
+┌──────────────┐     ┌────────────────────┐
+│ Chat message │ ──▶ │ AI Agent (memory)  │ ──▶ Slack / Sheets / Respond …
+└──────────────┘     └─────────◇──────────┘
+                        tools ╎      ╎
+                   ┌──────────┘      └──────────┐
+                 ( Look up order )      ( HTTP Request )
 ```
 
 ## Why Ferroflow
 
 | | Ferroflow |
 |---|---|
-| Install | One 14 MB file with the editor embedded. No runtime and no external database. |
-| Memory | ~8 MB RSS idle, ~12 MB under load (measured) |
+| Install | One ~16 MB file with the editor embedded. No runtime and no external database. |
+| Memory | ~13 MB RSS after an editor session with agent runs (measured) |
 | Throughput | ~600 runs/s for a 6-step workflow with every run stored in SQLite (measured) |
 | Scripting | Sandboxed Rhai with operation, size and depth limits |
-| Secrets | Read from server env vars and never written into workflows or exports |
+| Secrets | Credentials encrypted at rest (AES-256-GCM), never sent back to the browser; env vars also supported |
+| n8n habits | `{{ $json.x }}`, `$('Step').item.json`, `.all()`, `$now`, `$env`, `={{ }}` work as in n8n |
 | AI | OpenAI, Anthropic and any OpenAI-compatible server (Ollama, Groq, OpenRouter, vLLM), with JSON mode |
 
-The figures were measured on the build in this repo (release profile, Linux x86-64, Python client sending 2,000 runs with 32 in parallel). Re-run them on your own hardware before quoting them.
+The throughput figure was measured on the first release (Linux x86-64, Python client sending 2,000 runs with 32 in parallel); size and memory on the current build. Re-run them on your own hardware before quoting them.
+
+## The editor
+
+- **Canvas:** left-to-right flow, square step icons with the name underneath, trigger steps with a rounded left edge, `+` on every free output, hover an edge to insert a step or delete the connection, item counts on edges after a run.
+- **Node panel:** press `Tab` or click `+` to search steps by category (AI, apps, data, flow, triggers).
+- **Step editor (double-click):** Input | Parameters | Output. Input and output show Schema, Table or JSON. Drag any field from the input onto a parameter to insert `{{ $json.field }}`; a live preview shows the value for the first item.
+- **AI Agent:** a wide step with a *Tool* port underneath. Connect HTTP Request, Code, Slack, Sheets, Postgres and other steps as tools; the agent decides when to call them. Conversation memory is kept per session.
+- **Chat:** workflows that start with *Chat message* get an *Open chat* button to talk to the agent; each tool call is shown on the reply.
+- **Executions tab:** every saved run, replayed on a read-only canvas.
+- **Credentials:** created from inside a step ("+ Create new credential") or from the sidebar.
+
+Shortcuts: `Ctrl/⌘+S` save · `Ctrl/⌘+Enter` test workflow · `Tab` add step · `Enter` open step · `Delete` remove step · `1` zoom to fit · `Ctrl/⌘+wheel` zoom.
 
 ## Quick start
 
@@ -47,6 +62,7 @@ Two example workflows are created on the first start. **Order triage** runs full
 |---|---|---|
 | `PORT` | `7878` | HTTP port |
 | `FERRO_DB` | `ferroflow.db` | SQLite file |
+| `FERRO_ENCRYPTION_KEY` | generated | 32-byte key (base64) for the credential vault. If unset, a key is created next to the database as `<db>.key`; back it up together with the database. |
 | `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` | – | Used by the AI model step. A step can point at another env var name. |
 | `FERRO_*` | – | Every variable with this prefix is available in expressions as `env.NAME`, e.g. `{{ env.FERRO_SLACK_WEBHOOK }}` |
 
@@ -56,9 +72,10 @@ A `.env` file in the working directory is loaded automatically.
 
 | Category | Steps |
 |---|---|
-| Triggers | Manual, Webhook (`/webhook/<path>`, test URL `/webhook-test/<path>`), Schedule (cron, UTC) |
-| AI | AI model: OpenAI, Anthropic, or OpenAI-compatible. JSON mode returns parsed data in `data`. |
-| Actions | HTTP request: any REST API, with headers, query, JSON or text body, timeout and fail-on-error |
+| Triggers | Manual, Chat message, Webhook (`/webhook/<path>`, test URL `/webhook-test/<path>`), Schedule (cron, UTC) |
+| AI | **AI Agent** (tool calling, memory, max iterations) and Basic LLM (JSON mode). OpenAI, Anthropic, or any OpenAI-compatible server. |
+| Apps | Slack, Telegram, Discord, WhatsApp Cloud API, Send Email (SMTP/Gmail), Google Sheets (service account), Notion, Airtable, GitHub, HubSpot, Postgres, RSS |
+| Actions | HTTP Request: any REST API, with headers, query, JSON or text body, timeout and fail-on-error |
 | Data | Edit fields (dotted paths), Split into items, Script (Rhai) |
 | Logic | If (true and false outputs), Wait, Respond to webhook |
 
@@ -66,9 +83,11 @@ Every step supports **retries**, a **retry delay**, **continue on failure**, and
 
 ## Expressions
 
-Any text field can contain `{{ … }}`:
+Any text field can contain `{{ … }}`. n8n syntax works, and so does the native Rhai form:
 
 ```text
+Hello {{ $json.name.toUpperCase() }}           ← n8n style
+{{ $('Score lead').item.json.ai.data.score }}   ← another step, n8n style
 Hello {{ json.name.to_upper() }}
 {{ json.total * 1.2 }}                       ← a single block keeps its type (number, object…)
 {{ nodes["Score lead"].json.ai.data.score }}  ← read any earlier step by name
@@ -83,6 +102,9 @@ GET    /api/workflows/:id             PUT  /api/workflows/:id      DELETE /api/w
 POST   /api/workflows/:id/run         (body = input items)
 POST   /api/run                       { workflow, startNodeId?, input? }  run an unsaved draft
 GET    /api/executions?workflowId=…   GET  /api/executions/:id
+POST   /api/chat                      { workflow, message, sessionId }  chat with a draft
+POST   /api/workflows/:id/chat        { message, sessionId }
+GET    /api/credentials               POST /api/credentials   PUT/DELETE /api/credentials/:id
 GET    /api/node-types                GET  /api/stats
 ANY    /webhook/:path                 ANY  /webhook-test/:path
 ```
@@ -91,7 +113,9 @@ ANY    /webhook/:path                 ANY  /webhook-test/:path
 
 ```
 src/engine.rs   graph executor (queue-based, retries, error routing, step limit)
-src/nodes.rs    built-in steps (HTTP, LLM, script, if, set…)
+src/nodes.rs    built-in steps (HTTP, LLM, AI Agent, script, if, set…)
+src/apps.rs     app steps (Slack, Telegram, Sheets, Notion, Postgres…)
+src/vault.rs    AES-256-GCM credential encryption
 src/expr.rs     {{ }} template engine on Rhai
 src/api.rs      REST API, webhooks, embedded editor
 src/db.rs       SQLite storage with per-workflow retention (last 500 runs)
@@ -100,9 +124,14 @@ ui/             React editor (built into the binary via include_dir)
 
 ## Roadmap
 
-- Credential vault (encrypted at rest) and OAuth connections
-- AI agent step with tool calling (other workflows as tools) and MCP client/server
+- OAuth connections (Google, Slack, HubSpot) in addition to tokens
+- Sub-workflows as agent tools, MCP client/server, pinned test data
+- Live-service test suite for every app step
 - Queue mode with several workers on Postgres
 - Import of n8n workflow JSON
 - Sub-workflows, loops, merge step, and a templates gallery
 - Users, roles and an audit log
+
+## Testing status
+
+The engine, expressions, AI Agent loop (tool calls and memory, against a mock OpenAI-compatible server), credential encryption, the Discord step (against a local mock) and the editor flows (add steps, drag a field into a parameter, execute, chat, executions) are tested. The other app steps build their requests from each service's public API documentation but **have not yet been run against the live services**; try each with your own account before relying on it.

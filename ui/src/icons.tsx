@@ -1,25 +1,28 @@
 import {
-  Clock, Code2, Globe, GitBranch, Pencil, Play, Reply, Sparkles, Split, Timer, Webhook, Box,
+  Clock, Code2, Globe, GitBranch, Pencil, Play, Reply, Sparkles, Split, Timer, Webhook, Box, Bot,
+  MessageSquare, MousePointerClick, Hash, Send, MessageCircle, Phone, Mail, Sheet, BookOpen, Table,
+  GitPullRequest, Users, Database, Rss,
 } from "lucide-react";
 
 const MAP: Record<string, any> = {
   play: Play, webhook: Webhook, clock: Clock, sparkles: Sparkles, globe: Globe, pencil: Pencil,
-  split: Split, code: Code2, "git-branch": GitBranch, timer: Timer, reply: Reply,
+  split: Split, code: Code2, "git-branch": GitBranch, timer: Timer, reply: Reply, bot: Bot,
+  "message-square": MessageSquare, "mouse-pointer": MousePointerClick, hash: Hash, send: Send,
+  "message-circle": MessageCircle, phone: Phone, mail: Mail, sheet: Sheet, "book-open": BookOpen,
+  table: Table, "git-pull-request": GitPullRequest, users: Users, database: Database, rss: Rss,
 };
 
-export function NodeIcon({ name, color, size = 26 }: { name: string; color: string; size?: number }) {
+/** Coloured glyph, used inside canvas nodes (large) and lists (small, with tile). */
+export function NodeGlyph({ name, color, size = 40 }: { name: string; color: string; size?: number }) {
+  const I = MAP[name] ?? Box;
+  return <I size={size} color={color} strokeWidth={1.8} aria-hidden="true" />;
+}
+
+export function NodeIcon({ name, color, size = 28 }: { name: string; color: string; size?: number }) {
   const I = MAP[name] ?? Box;
   return (
-    <span
-      className="node-icon"
-      style={{
-        width: size, height: size,
-        background: `linear-gradient(135deg, ${color}E6, ${color})`,
-        boxShadow: `0 2px 8px ${color}55`,
-      }}
-      aria-hidden="true"
-    >
-      <I size={size * 0.54} color="#fff" strokeWidth={2.3} />
+    <span className="node-tile" style={{ width: size, height: size, background: `${color}1A`, borderColor: `${color}33` }} aria-hidden="true">
+      <I size={size * 0.58} color={color} strokeWidth={2} />
     </span>
   );
 }

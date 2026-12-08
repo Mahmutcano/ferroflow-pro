@@ -63,7 +63,69 @@ pub fn scope_for(ctx: &Ctx) -> Scope<'static> {
     s
 }
 
+/// Translate n8n-style expressions so workflows and habits carry over:
+/// `$json.x`, `$('Node').item.json.x`, `$node["Node"].json`, `$now`, `$env.X`, `.length`, `.toUpperCase()`.
+pub fn n8n_compat(expr: &str) -> String {
+    let mut out = String::with_capacity(expr.len());
+    let mut i = 0;
+    while i < expr.len() {
+        let rest_all = &expr[i..];
+        if rest_all.starts_with("$('") || rest_all.starts_with("$(\"") {
+            let q = rest_all.as_bytes()[2] as char;
+            if let Some(end) = expr[i + 3..].find(q) {
+                let name = &expr[i + 3..i + 3 + end];
+                let mut j = i + 3 + end + 1;
+                if expr[j..].starts_with(')') {
+                    j += 1;
+                    let rest = &expr[j..];
+                    let (repl, skip) = if rest.starts_with(".item.json") {
+                        ("json", ".item.json".len())
+                    } else if rest.starts_with(".first().json") {
+                        ("json", ".first().json".len())
+                    } else if rest.starts_with(".last().json") {
+                        ("json", ".last().json".len())
+                    } else if rest.starts_with(".all()") {
+                        ("items", ".all()".len())
+                    } else {
+                        ("", 0)
+                    };
+                    out.push_str(&format!("nodes[\"{}\"]", name.replace('"', "\\\"")));
+                    if !repl.is_empty() {
+                        out.push('.');
+                        out.push_str(repl);
+                    }
+                    i = j + skip;
+                    continue;
+                }
+            }
+        }
+        let ch = rest_all.chars().next().unwrap();
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    let mut s = out;
+    for (from, to) in [
+        ("$node[", "nodes["),
+        ("$input.item.json", "json"),
+        ("$input.first().json", "json"),
+        ("$json", "json"),
+        ("$now", "now"),
+        ("$today", "now"),
+        ("$env", "env"),
+        (".toUpperCase()", ".to_upper()"),
+        (".toLowerCase()", ".to_lower()"),
+        (".length", ".len()"),
+        ("JSON.stringify(", "to_json("),
+        ("===", "=="),
+        ("!==", "!="),
+    ] {
+        s = s.replace(from, to);
+    }
+    s
+}
+
 pub fn eval(engine: &Engine, expr: &str, ctx: &Ctx) -> Result<Value> {
+    let expr = &n8n_compat(expr);
     let mut scope = scope_for(ctx);
     let d: Dynamic = engine
         .eval_with_scope(&mut scope, expr)
@@ -93,6 +155,8 @@ fn value_to_text(v: &Value) -> String {
 /// Render a template string. A string that is exactly one `{{ expr }}` keeps the
 /// expression's type (number, object...); otherwise blocks are interpolated as text.
 pub fn render_str(engine: &Engine, s: &str, ctx: &Ctx) -> Result<Value> {
+    // n8n stores expressions with a leading "=" (e.g. "={{ $json.x }}").
+    let s = if s.starts_with("={{") { &s[1..] } else { s };
     if !s.contains("{{") {
         return Ok(Value::String(s.to_string()));
     }
@@ -158,5 +222,19 @@ mod tests {
             json!("Hi ADA!")
         );
         assert_eq!(render_str(&e, "{{ slug(\"Hello World!\") }}", &ctx).unwrap(), json!("hello-world"));
+    }
+
+    #[test]
+    fn n8n_syntax() {
+        let e = make_engine();
+        let item = json!({"name":"Ada"});
+        let mut nodes = Map::new();
+        nodes.insert("Lead".into(), json!({"json": {"score": 91}, "items": [{"score": 91}]}));
+        let env = json!({});
+        let ctx = Ctx { item: &item, nodes: &nodes, env: &env };
+        assert_eq!(render_str(&e, "={{ $json.name.toUpperCase() }}", &ctx).unwrap(), json!("ADA"));
+        assert_eq!(render_str(&e, "{{ $('Lead').item.json.score }}", &ctx).unwrap(), json!(91));
+        assert_eq!(render_str(&e, "{{ $('Lead').all().length }}", &ctx).unwrap(), json!(1));
+        assert_eq!(render_str(&e, "{{ $json.name.length === 3 }}", &ctx).unwrap(), json!(true));
     }
 }

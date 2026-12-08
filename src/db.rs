@@ -19,7 +19,14 @@ impl Db {
                id TEXT PRIMARY KEY, workflow_id TEXT NOT NULL, status TEXT NOT NULL,
                mode TEXT NOT NULL, started_at TEXT NOT NULL, duration_ms INTEGER NOT NULL,
                data TEXT NOT NULL);
-             CREATE INDEX IF NOT EXISTS ix_exec_wf ON executions(workflow_id, started_at DESC);",
+             CREATE INDEX IF NOT EXISTS ix_exec_wf ON executions(workflow_id, started_at DESC);
+             CREATE TABLE IF NOT EXISTS credentials (
+               id TEXT PRIMARY KEY, name TEXT NOT NULL, type TEXT NOT NULL, data TEXT NOT NULL,
+               created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+             CREATE TABLE IF NOT EXISTS memory (
+               id INTEGER PRIMARY KEY AUTOINCREMENT, session TEXT NOT NULL, role TEXT NOT NULL,
+               content TEXT NOT NULL, created_at TEXT NOT NULL);
+             CREATE INDEX IF NOT EXISTS ix_memory_session ON memory(session, id);",
         )?;
         Ok(Self { conn: Mutex::new(conn) })
     }
@@ -110,6 +117,61 @@ impl Db {
             .query_row("SELECT data FROM executions WHERE id=?1", params![id], |r| r.get(0))
             .optional()?;
         Ok(s.and_then(|s| serde_json::from_str(&s).ok()))
+    }
+
+    // ---- credentials (data is encrypted by the vault before it gets here)
+    pub fn list_credentials(&self) -> Result<Vec<serde_json::Value>> {
+        let c = self.conn.lock().unwrap();
+        let mut st = c.prepare("SELECT id,name,type,created_at,updated_at FROM credentials ORDER BY name")?;
+        let rows = st.query_map([], |r| {
+            Ok(serde_json::json!({ "id": r.get::<_, String>(0)?, "name": r.get::<_, String>(1)?,
+                "type": r.get::<_, String>(2)?, "createdAt": r.get::<_, String>(3)?, "updatedAt": r.get::<_, String>(4)? }))
+        })?;
+        Ok(rows.filter_map(|r| r.ok()).collect())
+    }
+
+    /// Returns (name, type, encrypted data).
+    pub fn get_credential(&self, id: &str) -> Result<Option<(String, String, String)>> {
+        let c = self.conn.lock().unwrap();
+        Ok(c.query_row("SELECT name,type,data FROM credentials WHERE id=?1", params![id], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+        })
+        .optional()?)
+    }
+
+    pub fn save_credential(&self, id: &str, name: &str, ctype: &str, data: &str) -> Result<()> {
+        let now = chrono::Utc::now().to_rfc3339();
+        let c = self.conn.lock().unwrap();
+        c.execute(
+            "INSERT INTO credentials (id,name,type,data,created_at,updated_at) VALUES (?1,?2,?3,?4,?5,?5)
+             ON CONFLICT(id) DO UPDATE SET name=?2, data=?4, updated_at=?5",
+            params![id, name, ctype, data, now],
+        )?;
+        Ok(())
+    }
+
+    pub fn delete_credential(&self, id: &str) -> Result<()> {
+        self.conn.lock().unwrap().execute("DELETE FROM credentials WHERE id=?1", params![id])?;
+        Ok(())
+    }
+
+    // ---- agent memory
+    pub fn memory_load(&self, session: &str, limit: i64) -> Result<Vec<(String, String)>> {
+        let c = self.conn.lock().unwrap();
+        let mut st = c.prepare(
+            "SELECT role, content FROM (SELECT id, role, content FROM memory WHERE session=?1 ORDER BY id DESC LIMIT ?2) ORDER BY id ASC",
+        )?;
+        let rows = st.query_map(params![session, limit], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        Ok(rows.filter_map(|r| r.ok()).collect())
+    }
+
+    pub fn memory_append(&self, session: &str, role: &str, content: &str) -> Result<()> {
+        let c = self.conn.lock().unwrap();
+        c.execute(
+            "INSERT INTO memory (session, role, content, created_at) VALUES (?1,?2,?3,?4)",
+            params![session, role, content, chrono::Utc::now().to_rfc3339()],
+        )?;
+        Ok(())
     }
 
     pub fn stats(&self) -> Result<serde_json::Value> {

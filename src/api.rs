@@ -1,4 +1,4 @@
-use crate::{catalog, db::Db, engine, model::*};
+use crate::{catalog, db::Db, engine, model::*, vault::Vault};
 use axum::{
     body::Bytes,
     extract::{Path, Query, State},
@@ -19,6 +19,13 @@ static UI: Dir = include_dir!("$CARGO_MANIFEST_DIR/ui/dist");
 pub struct AppState {
     pub db: Arc<Db>,
     pub http: reqwest::Client,
+    pub vault: Arc<Vault>,
+}
+
+impl AppState {
+    pub fn deps(&self) -> engine::Deps {
+        engine::Deps { http: self.http.clone(), db: Some(self.db.clone()), vault: Some(self.vault.clone()) }
+    }
 }
 
 pub struct ApiErr(StatusCode, String);
@@ -49,6 +56,10 @@ pub fn router(state: AppState) -> Router {
         .route("/api/run", post(run_draft))
         .route("/api/executions", get(list_ex))
         .route("/api/executions/:id", get(get_ex))
+        .route("/api/credentials", get(list_creds).post(create_cred))
+        .route("/api/credentials/:id", axum::routing::put(update_cred).delete(delete_cred))
+        .route("/api/chat", post(chat_draft))
+        .route("/api/workflows/:id/chat", post(chat_saved))
         .route("/webhook/*path", any(webhook_live))
         .route("/webhook-test/*path", any(webhook_test))
         .fallback(static_ui)
@@ -133,7 +144,7 @@ struct RunReq {
 
 async fn run_draft(State(s): State<AppState>, Json(req): Json<RunReq>) -> R<Json<Execution>> {
     let input = manual_input(&req.workflow, req.start_node_id.as_deref(), req.input);
-    let ex = engine::execute(&req.workflow, req.start_node_id.as_deref(), input, "manual", s.http.clone()).await;
+    let ex = engine::execute(&req.workflow, req.start_node_id.as_deref(), input, "manual", s.deps()).await;
     if !req.workflow.id.is_empty() {
         s.db.insert_execution(&ex)?;
     }
@@ -143,7 +154,7 @@ async fn run_draft(State(s): State<AppState>, Json(req): Json<RunReq>) -> R<Json
 async fn run_saved(State(s): State<AppState>, Path(id): Path<String>, body: Option<Json<Value>>) -> R<Json<Execution>> {
     let wf = s.db.get_workflow(&id)?.ok_or_else(|| not_found("workflow"))?;
     let input = manual_input(&wf, None, body.map(|b| b.0));
-    let ex = engine::execute(&wf, None, input, "api", s.http.clone()).await;
+    let ex = engine::execute(&wf, None, input, "api", s.deps()).await;
     s.db.insert_execution(&ex)?;
     Ok(Json(ex))
 }
@@ -204,7 +215,7 @@ async fn webhook(
         .filter_map(|(k, v)| v.to_str().ok().map(|v| (k.to_string(), json!(v))))
         .collect();
     let item = json!({ "body": body_json, "query": query, "headers": hdrs, "method": method.as_str() });
-    let ex = engine::execute(&wf, Some(&start), vec![item], if live { "webhook" } else { "webhook-test" }, s.http.clone()).await;
+    let ex = engine::execute(&wf, Some(&start), vec![item], if live { "webhook" } else { "webhook-test" }, s.deps()).await;
     s.db.insert_execution(&ex)?;
     if let Some(r) = &ex.response {
         let code = r["status"].as_u64().and_then(|c| StatusCode::from_u16(c as u16).ok()).unwrap_or(StatusCode::OK);
@@ -234,4 +245,88 @@ async fn static_ui(uri: Uri) -> Response {
         }
         None => (StatusCode::NOT_FOUND, "UI not built").into_response(),
     }
+}
+
+// ---------- credentials
+#[derive(Deserialize)]
+struct CredReq {
+    name: String,
+    #[serde(rename = "type", default)]
+    ctype: String,
+    #[serde(default)]
+    data: Value,
+}
+
+async fn list_creds(State(s): State<AppState>) -> R<Json<Vec<Value>>> {
+    Ok(Json(s.db.list_credentials()?))
+}
+
+async fn create_cred(State(s): State<AppState>, Json(r): Json<CredReq>) -> R<Json<Value>> {
+    if r.name.trim().is_empty() || r.ctype.is_empty() {
+        return Err(ApiErr(StatusCode::BAD_REQUEST, "name and type are required".into()));
+    }
+    let id = uuid::Uuid::new_v4().to_string();
+    let enc = s.vault.encrypt(&r.data)?;
+    s.db.save_credential(&id, r.name.trim(), &r.ctype, &enc)?;
+    Ok(Json(json!({ "id": id, "name": r.name.trim(), "type": r.ctype })))
+}
+
+/// Blank fields keep their stored value, so secrets never need to be sent back to the browser.
+async fn update_cred(State(s): State<AppState>, Path(id): Path<String>, Json(r): Json<CredReq>) -> R<Json<Value>> {
+    let (_, ctype, enc) = s.db.get_credential(&id)?.ok_or_else(|| not_found("credential"))?;
+    let mut data = s.vault.decrypt(&enc)?;
+    if let (Some(old), Some(new)) = (data.as_object_mut(), r.data.as_object()) {
+        for (k, v) in new {
+            if !(v.is_null() || v.as_str() == Some("")) {
+                old.insert(k.clone(), v.clone());
+            }
+        }
+    }
+    s.db.save_credential(&id, r.name.trim(), &ctype, &s.vault.encrypt(&data)?)?;
+    Ok(Json(json!({ "id": id, "name": r.name.trim(), "type": ctype })))
+}
+
+async fn delete_cred(State(s): State<AppState>, Path(id): Path<String>) -> R<Json<Value>> {
+    s.db.delete_credential(&id)?;
+    Ok(Json(json!({ "deleted": id })))
+}
+
+// ---------- chat
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ChatReq {
+    workflow: Option<Workflow>,
+    message: String,
+    session_id: Option<String>,
+}
+
+async fn chat_draft(State(s): State<AppState>, Json(r): Json<ChatReq>) -> R<Json<Value>> {
+    let wf = r.workflow.clone().ok_or_else(|| ApiErr(StatusCode::BAD_REQUEST, "workflow is required".into()))?;
+    chat(&s, wf, r, "chat-test").await
+}
+
+async fn chat_saved(State(s): State<AppState>, Path(id): Path<String>, Json(r): Json<ChatReq>) -> R<Json<Value>> {
+    let wf = s.db.get_workflow(&id)?.ok_or_else(|| not_found("workflow"))?;
+    chat(&s, wf, r, "chat").await
+}
+
+async fn chat(s: &AppState, wf: Workflow, r: ChatReq, mode: &str) -> R<Json<Value>> {
+    let start = wf.nodes.iter().find(|n| n.kind == "trigger.chat")
+        .ok_or_else(|| ApiErr(StatusCode::BAD_REQUEST, "add a Chat trigger to this workflow first".into()))?
+        .id.clone();
+    let session = r.session_id.unwrap_or_else(|| "default".into());
+    let item = json!({ "chatInput": r.message, "sessionId": session });
+    let ex = engine::execute(&wf, Some(&start), vec![item], mode, s.deps()).await;
+    if !wf.id.is_empty() {
+        s.db.insert_execution(&ex)?;
+    }
+    // Reply = webhook-style response if present, else the last step's `output`/`text`.
+    let reply = ex.response.as_ref().map(|r| match &r["body"] {
+        Value::String(t) => t.clone(),
+        v => v.get("output").and_then(|o| o.as_str()).map(|x| x.to_string()).unwrap_or_else(|| v.to_string()),
+    }).or_else(|| ex.node_runs.iter().rev().find(|n| n.status == "success").and_then(|n| {
+        let first = n.output.as_array().and_then(|a| a.first()).cloned().unwrap_or(Value::Null);
+        first.get("output").or_else(|| first.get("text")).and_then(|v| v.as_str()).map(|x| x.to_string())
+    })).unwrap_or_default();
+    Ok(Json(json!({ "reply": reply, "execution": ex })))
 }

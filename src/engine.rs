@@ -1,11 +1,21 @@
 //! Workflow executor: walks the graph from the trigger, passing item lists along edges.
 
+use crate::db::Db;
 use crate::expr;
 use crate::model::{Execution, NodeRun, Workflow};
 use crate::nodes::{self, RunCtx};
+use crate::vault::Vault;
 use serde_json::{json, Map, Value};
 use std::collections::VecDeque;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
+
+#[derive(Clone)]
+pub struct Deps {
+    pub http: reqwest::Client,
+    pub db: Option<Arc<Db>>,
+    pub vault: Option<Arc<Vault>>,
+}
 
 const MAX_STEPS: usize = 2_000;
 const PREVIEW_ITEMS: usize = 50;
@@ -27,16 +37,19 @@ pub async fn execute(
     start_node: Option<&str>,
     input: Vec<Value>,
     mode: &str,
-    http: reqwest::Client,
+    deps: Deps,
 ) -> Execution {
     let started = Instant::now();
     let started_at = chrono::Utc::now().to_rfc3339();
     let mut rc = RunCtx {
         engine: expr::make_engine(),
-        http,
+        http: deps.http,
         nodes: Map::new(),
         env: env_snapshot(),
         response: None,
+        wf: Arc::new(wf.clone()),
+        db: deps.db,
+        vault: deps.vault,
     };
     let mut runs: Vec<NodeRun> = vec![];
     let mut error: Option<String> = None;

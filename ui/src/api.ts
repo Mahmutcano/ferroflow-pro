@@ -1,4 +1,4 @@
-import type { Catalog, Execution, ExecutionSummary, Workflow } from "./types";
+import type { Catalog, Credential, Execution, ExecutionSummary, Workflow } from "./types";
 
 async function req<T>(method: string, url: string, body?: unknown): Promise<T> {
   const res = await fetch(url, {
@@ -20,6 +20,12 @@ export const api = {
   update: (wf: Workflow) => req<Workflow>("PUT", `/api/workflows/${wf.id}`, wf),
   remove: (id: string) => req<unknown>("DELETE", `/api/workflows/${id}`),
   run: (workflow: Workflow, startNodeId?: string) => req<Execution>("POST", "/api/run", { workflow, startNodeId }),
-  executions: (workflowId: string) => req<ExecutionSummary[]>("GET", `/api/executions?workflowId=${workflowId}&limit=40`),
+  chat: (workflow: Workflow, message: string, sessionId: string) =>
+    req<{ execution: Execution; reply: any }>("POST", "/api/chat", { workflow, message, sessionId }),
+  executions: (workflowId: string) => req<ExecutionSummary[]>("GET", `/api/executions?workflowId=${workflowId}&limit=60`),
   execution: (id: string) => req<Execution>("GET", `/api/executions/${id}`),
+  credentials: () => req<Credential[]>("GET", "/api/credentials"),
+  createCredential: (c: { name: string; type: string; data: Record<string, any> }) => req<Credential>("POST", "/api/credentials", c),
+  updateCredential: (id: string, c: { name: string; type: string; data: Record<string, any> }) => req<Credential>("PUT", `/api/credentials/${id}`, c),
+  removeCredential: (id: string) => req<unknown>("DELETE", `/api/credentials/${id}`),
 };

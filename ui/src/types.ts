@@ -24,11 +24,13 @@ export interface Workflow {
 export interface Field {
   key: string;
   label: string;
-  type: "text" | "textarea" | "code" | "select" | "number" | "bool" | "kv" | "fields";
+  type: "text" | "textarea" | "code" | "select" | "number" | "bool" | "kv" | "fields" | "credential" | "password";
   options?: string[];
   default?: any;
   placeholder?: string;
   help?: string;
+  credentialType?: string;
+  showIf?: Record<string, any[]>;
 }
 
 export interface NodeType {
@@ -41,9 +43,16 @@ export interface NodeType {
   inputs: number;
   outputs: string[];
   fields: Field[];
+  shape?: "wide";
+  toolPort?: boolean;
+  usableAsTool?: boolean;
 }
 
-export interface Catalog { common: Field[]; nodes: NodeType[] }
+export interface CredentialType { type: string; label: string; fields: Field[]; help?: string }
+
+export interface Catalog { common: Field[]; toolFields: Field[]; credentialTypes: CredentialType[]; nodes: NodeType[] }
+
+export interface Credential { id: string; name: string; type: string; createdAt?: string; updatedAt?: string }
 
 export interface NodeRun {
   nodeId: string;
@@ -75,5 +84,19 @@ export interface Execution {
 
 export interface ExecutionSummary { id: string; workflowId: string; status: string; mode: string; startedAt: string; durationMs: number }
 
-export const NODE_W = 248;
-export const NODE_H = 78;
+/** n8n-style geometry: square nodes, wide agent nodes, round tool nodes. */
+export const NODE = 100;
+export const WIDE_W = 220;
+export const GRID = 20;
+
+/** Items a run produced, optionally for one output handle (If → { true: [...], false: [...] }). */
+export function itemsOf(run: NodeRun | undefined, handle?: string): any[] {
+  const o = run?.output;
+  if (Array.isArray(o)) return o;
+  if (o && typeof o === "object") {
+    if (handle) return Array.isArray(o[handle]) ? o[handle] : [];
+    return Object.values(o).flatMap((v) => (Array.isArray(v) ? v : []));
+  }
+  return [];
+}
+export const isBranched = (run?: NodeRun) => !!run && !!run.output && typeof run.output === "object" && !Array.isArray(run.output);

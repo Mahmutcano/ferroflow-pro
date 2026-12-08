@@ -1,10 +1,13 @@
 //! Built-in node implementations.
 
+use crate::db::Db;
 use crate::expr::{self, Ctx};
-use crate::model::Node;
+use crate::model::{Node, Workflow};
+use crate::vault::Vault;
 use anyhow::{anyhow, bail, Result};
 use rhai::{Array, Dynamic, Engine, Map as RMap};
 use serde_json::{json, Map, Value};
+use std::sync::Arc;
 use std::time::Duration;
 
 /// Output of a node: one list of items per output handle ("main", "true", "false").
@@ -17,6 +20,9 @@ pub struct RunCtx {
     pub nodes: Map<String, Value>,
     pub env: Value,
     pub response: Option<Value>,
+    pub wf: Arc<Workflow>,
+    pub db: Option<Arc<Db>>,
+    pub vault: Option<Arc<Vault>>,
 }
 
 impl RunCtx {
@@ -25,6 +31,13 @@ impl RunCtx {
     }
     fn render_params(&self, node: &Node, item: &Value) -> Result<Value> {
         expr::render(&self.engine, &node.params, &self.ctx(item))
+    }
+    pub fn credential(&self, id: Option<&str>) -> Result<Value> {
+        let id = id.filter(|x| !x.is_empty()).ok_or_else(|| anyhow!("no credential selected for this step"))?;
+        let db = self.db.as_ref().ok_or_else(|| anyhow!("credentials need a database"))?;
+        let vault = self.vault.as_ref().ok_or_else(|| anyhow!("credential vault is not available"))?;
+        let (_, _, enc) = db.get_credential(id)?.ok_or_else(|| anyhow!("credential not found (was it deleted?)"))?;
+        vault.decrypt(&enc)
     }
 }
 
@@ -65,10 +78,29 @@ fn set_path(target: &mut Value, path: &str, val: Value) {
     }
 }
 
+#[async_recursion::async_recursion]
 pub async fn run(node: &Node, items: Vec<Value>, rc: &mut RunCtx) -> Result<Outputs> {
     let items = if items.is_empty() { vec![json!({})] } else { items };
+    if node.kind.starts_with("app.") {
+        let mut out = vec![];
+        for item in &items {
+            let p = rc.render_params(node, item)?;
+            let cred = if node.kind == "app.rss" { json!({}) } else { rc.credential(s(&p, "credential"))? };
+            out.extend(crate::apps::run(&node.kind, &p, &cred, &rc.http).await?);
+        }
+        return Ok(main(out));
+    }
     match node.kind.as_str() {
-        "trigger.manual" | "trigger.webhook" | "trigger.schedule" => Ok(main(items)),
+        "trigger.manual" | "trigger.webhook" | "trigger.schedule" | "trigger.chat" => Ok(main(items)),
+
+        "ai.agent" => {
+            let mut out = vec![];
+            for item in &items {
+                let p = rc.render_params(node, item)?;
+                out.push(run_agent(node, &p, rc).await?);
+            }
+            Ok(main(out))
+        }
 
         "data.set" => {
             let keep = node.params.get("keepExisting").and_then(|v| v.as_bool()).unwrap_or(true);
@@ -174,7 +206,8 @@ pub async fn run(node: &Node, items: Vec<Value>, rc: &mut RunCtx) -> Result<Outp
             let mut out = vec![];
             for item in &items {
                 let p = rc.render_params(node, item)?;
-                let mut res = llm_call(&rc.http, &p).await?;
+                let cfg = llm_cfg(&p, rc)?;
+                let mut res = llm_call(&rc.http, &p, &cfg).await?;
                 if p.get("mergeInput").and_then(|v| v.as_bool()).unwrap_or(false) {
                     let mut merged = item.clone();
                     set_path(&mut merged, "ai", res.take());
@@ -241,9 +274,130 @@ fn strip_fences(t: &str) -> &str {
     t.strip_suffix("```").unwrap_or(t).trim()
 }
 
-async fn llm_call(client: &reqwest::Client, p: &Value) -> Result<Value> {
-    let provider = s(p, "provider").unwrap_or("openai");
+pub struct LlmCfg {
+    pub provider: String,
+    pub base: String,
+    pub key: String,
+    pub model: String,
+    pub temperature: f64,
+    pub max_tokens: u64,
+}
+
+/// Resolve provider, endpoint and key: a selected credential wins, then the env variable.
+pub fn llm_cfg(p: &Value, rc: &RunCtx) -> Result<LlmCfg> {
+    let provider = s(p, "provider").unwrap_or("openai").to_string();
     let model = s(p, "model").ok_or_else(|| anyhow!("model is required"))?.to_string();
+    let (mut key, mut base) = (String::new(), s(p, "baseUrl").map(|x| x.to_string()));
+    if let Some(cid) = s(p, "credential") {
+        let c = rc.credential(Some(cid))?;
+        key = c.get("apiKey").and_then(|v| v.as_str()).unwrap_or("").to_string();
+        if base.is_none() {
+            base = c.get("baseUrl").and_then(|v| v.as_str()).filter(|x| !x.is_empty()).map(|x| x.to_string());
+        }
+    }
+    if key.is_empty() {
+        let env = s(p, "apiKeyEnv").map(|x| x.to_string()).unwrap_or_else(|| {
+            if provider == "anthropic" { "ANTHROPIC_API_KEY".into() } else { "OPENAI_API_KEY".into() }
+        });
+        key = std::env::var(&env).unwrap_or_default();
+    }
+    if key.is_empty() && provider != "openai_compatible" {
+        bail!("missing API key: select a credential or set {}", if provider == "anthropic" { "ANTHROPIC_API_KEY" } else { "OPENAI_API_KEY" });
+    }
+    let base = base.unwrap_or_else(|| {
+        if provider == "anthropic" { "https://api.anthropic.com/v1".into() } else { "https://api.openai.com/v1".into() }
+    });
+    Ok(LlmCfg {
+        provider,
+        base: base.trim_end_matches('/').to_string(),
+        key,
+        model,
+        temperature: p.get("temperature").and_then(|v| v.as_f64()).unwrap_or(0.2),
+        max_tokens: p.get("maxTokens").and_then(|v| v.as_u64()).unwrap_or(1024),
+    })
+}
+
+pub struct ToolDef {
+    pub name: String,
+    pub description: String,
+    pub schema: Value,
+}
+
+pub enum Turn {
+    Final(String, Value),
+    Tools(Value, Vec<(String, String, Value)>, Value),
+}
+
+/// One model call in the provider's native message format.
+pub async fn chat_turn(http: &reqwest::Client, cfg: &LlmCfg, system: &str, messages: &[Value], tools: &[ToolDef]) -> Result<Turn> {
+    if cfg.provider == "anthropic" {
+        let mut body = json!({ "model": cfg.model, "max_tokens": cfg.max_tokens, "temperature": cfg.temperature, "messages": messages });
+        if !system.trim().is_empty() {
+            body["system"] = json!(system.trim());
+        }
+        if !tools.is_empty() {
+            body["tools"] = json!(tools.iter().map(|t| json!({ "name": t.name, "description": t.description, "input_schema": t.schema })).collect::<Vec<_>>());
+        }
+        let r: Value = http
+            .post(format!("{}/messages", cfg.base))
+            .header("x-api-key", &cfg.key)
+            .header("anthropic-version", "2023-06-01")
+            .json(&body)
+            .timeout(Duration::from_secs(180))
+            .send().await?.json().await?;
+        if let Some(err) = r.get("error") {
+            bail!("Anthropic error: {}", err);
+        }
+        let blocks = r["content"].as_array().cloned().unwrap_or_default();
+        let usage = r.get("usage").cloned().unwrap_or(Value::Null);
+        let calls: Vec<(String, String, Value)> = blocks.iter().filter(|b| b["type"] == "tool_use")
+            .map(|b| (b["id"].as_str().unwrap_or("").to_string(), b["name"].as_str().unwrap_or("").to_string(), b["input"].clone()))
+            .collect();
+        if !calls.is_empty() {
+            return Ok(Turn::Tools(json!({ "role": "assistant", "content": blocks }), calls, usage));
+        }
+        let text = blocks.iter().filter_map(|b| b["text"].as_str()).collect::<Vec<_>>().join("");
+        Ok(Turn::Final(text, usage))
+    } else {
+        let mut msgs = vec![];
+        if !system.trim().is_empty() {
+            msgs.push(json!({ "role": "system", "content": system.trim() }));
+        }
+        msgs.extend(messages.iter().cloned());
+        let mut body = json!({ "model": cfg.model, "messages": msgs, "temperature": cfg.temperature, "max_tokens": cfg.max_tokens });
+        if !tools.is_empty() {
+            body["tools"] = json!(tools.iter().map(|t| json!({ "type": "function", "function": { "name": t.name, "description": t.description, "parameters": t.schema } })).collect::<Vec<_>>());
+        }
+        let mut req = http.post(format!("{}/chat/completions", cfg.base)).json(&body).timeout(Duration::from_secs(180));
+        if !cfg.key.is_empty() {
+            req = req.bearer_auth(&cfg.key);
+        }
+        let r: Value = req.send().await?.json().await?;
+        if let Some(err) = r.get("error") {
+            bail!("LLM error: {}", err);
+        }
+        let msg = r["choices"][0]["message"].clone();
+        let usage = r.get("usage").cloned().unwrap_or(Value::Null);
+        let calls: Vec<(String, String, Value)> = msg["tool_calls"].as_array().cloned().unwrap_or_default().iter().map(|c| {
+            let args = c["function"]["arguments"].as_str().and_then(|a| serde_json::from_str(a).ok()).unwrap_or(json!({}));
+            (c["id"].as_str().unwrap_or("").to_string(), c["function"]["name"].as_str().unwrap_or("").to_string(), args)
+        }).collect();
+        if !calls.is_empty() {
+            return Ok(Turn::Tools(msg, calls, usage));
+        }
+        Ok(Turn::Final(msg["content"].as_str().unwrap_or("").to_string(), usage))
+    }
+}
+
+fn tool_result_messages(cfg: &LlmCfg, results: &[(String, String)]) -> Vec<Value> {
+    if cfg.provider == "anthropic" {
+        vec![json!({ "role": "user", "content": results.iter().map(|(id, out)| json!({ "type": "tool_result", "tool_use_id": id, "content": out })).collect::<Vec<_>>() })]
+    } else {
+        results.iter().map(|(id, out)| json!({ "role": "tool", "tool_call_id": id, "content": out })).collect()
+    }
+}
+
+async fn llm_call(client: &reqwest::Client, p: &Value, cfg: &LlmCfg) -> Result<Value> {
     let prompt = p.get("prompt").map(as_text).unwrap_or_default();
     if prompt.trim().is_empty() {
         bail!("prompt is empty");
@@ -253,71 +407,12 @@ async fn llm_call(client: &reqwest::Client, p: &Value) -> Result<Value> {
     if json_mode {
         system.push_str("\nRespond with a single valid JSON object and nothing else.");
     }
-    let temperature = p.get("temperature").and_then(|v| v.as_f64()).unwrap_or(0.2);
-    let max_tokens = p.get("maxTokens").and_then(|v| v.as_u64()).unwrap_or(1024);
-    let key_env = s(p, "apiKeyEnv").map(|x| x.to_string()).unwrap_or_else(|| {
-        if provider == "anthropic" { "ANTHROPIC_API_KEY".into() } else { "OPENAI_API_KEY".into() }
-    });
-    let key = std::env::var(&key_env).unwrap_or_default();
-
-    let (text, usage) = if provider == "anthropic" {
-        let base = s(p, "baseUrl").unwrap_or("https://api.anthropic.com/v1");
-        if key.is_empty() {
-            bail!("missing API key: set the {} environment variable", key_env);
-        }
-        let body = json!({
-            "model": model, "max_tokens": max_tokens, "temperature": temperature,
-            "system": system.trim(),
-            "messages": [{ "role": "user", "content": prompt }]
-        });
-        let r: Value = client
-            .post(format!("{}/messages", base.trim_end_matches('/')))
-            .header("x-api-key", key)
-            .header("anthropic-version", "2023-06-01")
-            .json(&body)
-            .timeout(Duration::from_secs(120))
-            .send()
-            .await?
-            .json()
-            .await?;
-        if let Some(err) = r.get("error") {
-            bail!("Anthropic error: {}", err);
-        }
-        let text = r["content"]
-            .as_array()
-            .map(|a| a.iter().filter_map(|c| c["text"].as_str()).collect::<Vec<_>>().join(""))
-            .unwrap_or_default();
-        (text, r.get("usage").cloned().unwrap_or(Value::Null))
-    } else {
-        // OpenAI and any OpenAI-compatible endpoint (Ollama, Groq, OpenRouter, vLLM, LM Studio...).
-        let base = s(p, "baseUrl").unwrap_or("https://api.openai.com/v1");
-        let mut messages = vec![];
-        if !system.trim().is_empty() {
-            messages.push(json!({ "role": "system", "content": system.trim() }));
-        }
-        messages.push(json!({ "role": "user", "content": prompt }));
-        let mut body = json!({ "model": model, "messages": messages, "temperature": temperature, "max_tokens": max_tokens });
-        if json_mode && provider == "openai" {
-            body["response_format"] = json!({ "type": "json_object" });
-        }
-        let mut req = client
-            .post(format!("{}/chat/completions", base.trim_end_matches('/')))
-            .json(&body)
-            .timeout(Duration::from_secs(120));
-        if !key.is_empty() {
-            req = req.bearer_auth(key);
-        } else if provider == "openai" {
-            bail!("missing API key: set the {} environment variable", key_env);
-        }
-        let r: Value = req.send().await?.json().await?;
-        if let Some(err) = r.get("error") {
-            bail!("LLM error: {}", err);
-        }
-        let text = r["choices"][0]["message"]["content"].as_str().unwrap_or_default().to_string();
-        (text, r.get("usage").cloned().unwrap_or(Value::Null))
+    let messages = vec![json!({ "role": "user", "content": prompt })];
+    let (text, usage) = match chat_turn(client, cfg, &system, &messages, &[]).await? {
+        Turn::Final(t, u) => (t, u),
+        Turn::Tools(..) => bail!("model asked for tools, but this step has none (use the AI Agent step)"),
     };
-
-    let mut out = json!({ "text": text, "model": model, "usage": usage });
+    let mut out = json!({ "text": text, "model": cfg.model, "usage": usage });
     if json_mode {
         match serde_json::from_str::<Value>(strip_fences(&text)) {
             Ok(v) => out["data"] = v,
@@ -325,6 +420,103 @@ async fn llm_call(client: &reqwest::Client, p: &Value) -> Result<Value> {
         }
     }
     Ok(out)
+}
+
+fn tool_name(name: &str) -> String {
+    let n: String = name.chars().map(|c| if c.is_ascii_alphanumeric() || c == '_' || c == '-' { c } else { '_' }).collect();
+    let n = n.trim_matches('_').to_string();
+    let n = if n.is_empty() { "tool".to_string() } else { n };
+    n.chars().take(60).collect()
+}
+
+/// AI Agent: an LLM loop that can call the steps connected to its Tool port, with optional memory.
+async fn run_agent(node: &Node, p: &Value, rc: &mut RunCtx) -> Result<Value> {
+    let cfg = llm_cfg(p, rc)?;
+    let prompt = p.get("prompt").map(as_text).unwrap_or_default();
+    if prompt.trim().is_empty() {
+        bail!("prompt is empty (for chat workflows use {{{{ $json.chatInput }}}})");
+    }
+    let system = p.get("system").map(as_text).unwrap_or_default();
+    let max_iter = p.get("maxIterations").and_then(|v| v.as_u64()).unwrap_or(6).clamp(1, 20);
+
+    // Tools = nodes connected to this agent's "tool" port.
+    let wf = rc.wf.clone();
+    let mut tools: Vec<ToolDef> = vec![];
+    let mut tool_nodes: Vec<(String, Node)> = vec![];
+    for e in wf.edges.iter().filter(|e| e.source == node.id && e.source_handle == "tool") {
+        let Some(t) = wf.nodes.iter().find(|n| n.id == e.target) else { continue };
+        if t.disabled { continue; }
+        let mut name = tool_name(&t.name);
+        while tool_nodes.iter().any(|(n, _)| *n == name) { name.push('_'); }
+        let inputs: Vec<String> = t.param_str("toolInputs").unwrap_or("query").split(',').map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect();
+        let props: Map<String, Value> = inputs.iter().map(|i| (i.clone(), json!({ "type": "string", "description": i }))).collect();
+        tools.push(ToolDef {
+            name: name.clone(),
+            description: t.param_str("toolDescription").map(|x| x.to_string()).unwrap_or_else(|| format!("Run the step \"{}\" ({})", t.name, t.kind)),
+            schema: json!({ "type": "object", "properties": props, "required": inputs }),
+        });
+        tool_nodes.push((name, t.clone()));
+    }
+
+    // Memory
+    let use_memory = p.get("memory").and_then(|v| v.as_bool()).unwrap_or(false);
+    let session = s(p, "sessionKey").unwrap_or("default").to_string();
+    let session_key = format!("{}:{}", wf.id, session);
+    let mut messages: Vec<Value> = vec![];
+    if use_memory {
+        if let Some(db) = &rc.db {
+            let window = p.get("memoryWindow").and_then(|v| v.as_i64()).unwrap_or(10).clamp(1, 100) * 2;
+            for (role, content) in db.memory_load(&session_key, window)? {
+                messages.push(json!({ "role": role, "content": content }));
+            }
+        }
+    }
+    messages.push(json!({ "role": "user", "content": prompt }));
+
+    let mut steps = vec![];
+    let mut final_text = String::new();
+    let mut usage_all = vec![];
+    for i in 0..max_iter {
+        let tools_now: &[ToolDef] = if i + 1 == max_iter { &[] } else { &tools };
+        match chat_turn(&rc.http, &cfg, &system, &messages, tools_now).await? {
+            Turn::Final(t, u) => {
+                usage_all.push(u);
+                final_text = t;
+                break;
+            }
+            Turn::Tools(assistant, calls, u) => {
+                usage_all.push(u);
+                messages.push(assistant);
+                let mut results = vec![];
+                for (id, name, args) in calls {
+                    let item = if args.is_object() { args.clone() } else { json!({ "query": args }) };
+                    let res = match tool_nodes.iter().find(|(n, _)| *n == name) {
+                        None => Err(anyhow!("unknown tool `{}`", name)),
+                        Some((_, tn)) => run(tn, vec![item.clone()], rc).await,
+                    };
+                    let (out_val, out_text) = match res {
+                        Ok(outs) => {
+                            let all: Vec<Value> = outs.into_iter().flat_map(|(_, v)| v).collect();
+                            let v = if all.len() == 1 { all[0].clone() } else { Value::Array(all) };
+                            let t = v.to_string();
+                            (v, t.chars().take(8000).collect::<String>())
+                        }
+                        Err(e) => (json!({ "error": e.to_string() }), format!("Error: {}", e)),
+                    };
+                    steps.push(json!({ "tool": name, "input": item, "output": out_val }));
+                    results.push((id, out_text));
+                }
+                messages.extend(tool_result_messages(&cfg, &results));
+            }
+        }
+    }
+    if use_memory {
+        if let Some(db) = &rc.db {
+            db.memory_append(&session_key, "user", &prompt)?;
+            db.memory_append(&session_key, "assistant", &final_text)?;
+        }
+    }
+    Ok(json!({ "output": final_text, "steps": steps, "model": cfg.model, "usage": usage_all }))
 }
 
 /// Exposed so the script node's map type is referenced (keeps rhai's Map import meaningful).

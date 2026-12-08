@@ -1,4 +1,7 @@
+#![recursion_limit = "512"]
 mod api;
+mod apps;
+mod vault;
 mod catalog;
 mod db;
 mod engine;
@@ -52,7 +55,7 @@ async fn scheduler(state: api::AppState) {
                     let (st, wf, start) = (state.clone(), wf.clone(), node.id.clone());
                     tokio::spawn(async move {
                         let item = serde_json::json!({ "firedAt": Utc::now().to_rfc3339() });
-                        let ex = engine::execute(&wf, Some(&start), vec![item], "schedule", st.http.clone()).await;
+                        let ex = engine::execute(&wf, Some(&start), vec![item], "schedule", st.deps()).await;
                         if let Err(e) = st.db.insert_execution(&ex) {
                             tracing::error!("saving execution: {}", e);
                         }
@@ -76,7 +79,8 @@ async fn main() -> anyhow::Result<()> {
         }
     }
     let http = reqwest::Client::builder().user_agent("Ferroflow/0.1").build()?;
-    let state = api::AppState { db, http };
+    let vault = Arc::new(vault::Vault::load(&db_path)?);
+    let state = api::AppState { db, http, vault };
     tokio::spawn(scheduler(state.clone()));
 
     let port = std::env::var("PORT").unwrap_or_else(|_| "7878".into());
