@@ -1,0 +1,237 @@
+use crate::{catalog, db::Db, engine, model::*};
+use axum::{
+    body::Bytes,
+    extract::{Path, Query, State},
+    http::{header, HeaderMap, Method, StatusCode, Uri},
+    response::{IntoResponse, Response},
+    routing::{any, get, post},
+    Json, Router,
+};
+use include_dir::{include_dir, Dir};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use std::{collections::HashMap, sync::Arc};
+use tower_http::cors::CorsLayer;
+
+static UI: Dir = include_dir!("$CARGO_MANIFEST_DIR/ui/dist");
+
+#[derive(Clone)]
+pub struct AppState {
+    pub db: Arc<Db>,
+    pub http: reqwest::Client,
+}
+
+pub struct ApiErr(StatusCode, String);
+impl IntoResponse for ApiErr {
+    fn into_response(self) -> Response {
+        (self.0, Json(json!({ "error": self.1 }))).into_response()
+    }
+}
+impl From<anyhow::Error> for ApiErr {
+    fn from(e: anyhow::Error) -> Self {
+        ApiErr(StatusCode::INTERNAL_SERVER_ERROR, e.to_string())
+    }
+}
+type R<T> = Result<T, ApiErr>;
+
+fn not_found(what: &str) -> ApiErr {
+    ApiErr(StatusCode::NOT_FOUND, format!("{} not found", what))
+}
+
+pub fn router(state: AppState) -> Router {
+    Router::new()
+        .route("/api/health", get(|| async { Json(json!({ "ok": true, "version": env!("CARGO_PKG_VERSION") })) }))
+        .route("/api/node-types", get(|| async { Json(catalog::catalog()) }))
+        .route("/api/stats", get(stats))
+        .route("/api/workflows", get(list_wf).post(create_wf))
+        .route("/api/workflows/:id", get(get_wf).put(update_wf).delete(delete_wf))
+        .route("/api/workflows/:id/run", post(run_saved))
+        .route("/api/run", post(run_draft))
+        .route("/api/executions", get(list_ex))
+        .route("/api/executions/:id", get(get_ex))
+        .route("/webhook/*path", any(webhook_live))
+        .route("/webhook-test/*path", any(webhook_test))
+        .fallback(static_ui)
+        .layer(CorsLayer::permissive())
+        .with_state(state)
+}
+
+async fn stats(State(s): State<AppState>) -> R<Json<Value>> {
+    Ok(Json(s.db.stats()?))
+}
+
+async fn list_wf(State(s): State<AppState>) -> R<Json<Vec<Workflow>>> {
+    Ok(Json(s.db.list_workflows()?))
+}
+
+async fn create_wf(State(s): State<AppState>, Json(mut wf): Json<Workflow>) -> R<Json<Workflow>> {
+    wf.id = String::new();
+    validate(&wf)?;
+    s.db.save_workflow(&mut wf)?;
+    Ok(Json(wf))
+}
+
+async fn get_wf(State(s): State<AppState>, Path(id): Path<String>) -> R<Json<Workflow>> {
+    s.db.get_workflow(&id)?.map(Json).ok_or_else(|| not_found("workflow"))
+}
+
+async fn update_wf(State(s): State<AppState>, Path(id): Path<String>, Json(mut wf): Json<Workflow>) -> R<Json<Workflow>> {
+    let existing = s.db.get_workflow(&id)?.ok_or_else(|| not_found("workflow"))?;
+    wf.id = id;
+    wf.created_at = existing.created_at;
+    validate(&wf)?;
+    s.db.save_workflow(&mut wf)?;
+    Ok(Json(wf))
+}
+
+async fn delete_wf(State(s): State<AppState>, Path(id): Path<String>) -> R<Json<Value>> {
+    s.db.delete_workflow(&id)?;
+    Ok(Json(json!({ "deleted": id })))
+}
+
+fn validate(wf: &Workflow) -> R<()> {
+    if wf.name.trim().is_empty() {
+        return Err(ApiErr(StatusCode::BAD_REQUEST, "name is required".into()));
+    }
+    let mut paths = std::collections::HashSet::new();
+    for n in wf.nodes.iter().filter(|n| n.kind == "trigger.webhook") {
+        let p = n.param_str("path").unwrap_or("").trim_matches('/').to_string();
+        if p.is_empty() || !paths.insert(p) {
+            return Err(ApiErr(StatusCode::BAD_REQUEST, "each webhook needs a unique, non-empty path".into()));
+        }
+    }
+    Ok(())
+}
+
+/// Input for a manual run: explicit input, else the trigger's sample JSON, else one empty item.
+fn manual_input(wf: &Workflow, start: Option<&str>, input: Option<Value>) -> Vec<Value> {
+    let to_items = |v: Value| match v {
+        Value::Array(a) => a,
+        Value::Null => vec![json!({})],
+        other => vec![other],
+    };
+    if let Some(v) = input {
+        return to_items(v);
+    }
+    let node = match start {
+        Some(id) => wf.nodes.iter().find(|n| n.id == id),
+        None => wf.nodes.iter().find(|n| n.is_trigger()),
+    };
+    node.and_then(|n| n.param_str("sample"))
+        .and_then(|s| serde_json::from_str::<Value>(s).ok())
+        .map(to_items)
+        .unwrap_or_else(|| vec![json!({})])
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RunReq {
+    workflow: Workflow,
+    start_node_id: Option<String>,
+    input: Option<Value>,
+}
+
+async fn run_draft(State(s): State<AppState>, Json(req): Json<RunReq>) -> R<Json<Execution>> {
+    let input = manual_input(&req.workflow, req.start_node_id.as_deref(), req.input);
+    let ex = engine::execute(&req.workflow, req.start_node_id.as_deref(), input, "manual", s.http.clone()).await;
+    if !req.workflow.id.is_empty() {
+        s.db.insert_execution(&ex)?;
+    }
+    Ok(Json(ex))
+}
+
+async fn run_saved(State(s): State<AppState>, Path(id): Path<String>, body: Option<Json<Value>>) -> R<Json<Execution>> {
+    let wf = s.db.get_workflow(&id)?.ok_or_else(|| not_found("workflow"))?;
+    let input = manual_input(&wf, None, body.map(|b| b.0));
+    let ex = engine::execute(&wf, None, input, "api", s.http.clone()).await;
+    s.db.insert_execution(&ex)?;
+    Ok(Json(ex))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ExQuery {
+    workflow_id: Option<String>,
+    limit: Option<i64>,
+}
+
+async fn list_ex(State(s): State<AppState>, Query(q): Query<ExQuery>) -> R<Json<Vec<Value>>> {
+    Ok(Json(s.db.list_executions(q.workflow_id.as_deref(), q.limit.unwrap_or(50).min(500))?))
+}
+
+async fn get_ex(State(s): State<AppState>, Path(id): Path<String>) -> R<Json<Execution>> {
+    s.db.get_execution(&id)?.map(Json).ok_or_else(|| not_found("execution"))
+}
+
+async fn webhook_live(st: State<AppState>, m: Method, p: Path<String>, q: Query<HashMap<String, String>>, h: HeaderMap, b: Bytes) -> R<Response> {
+    webhook(st, m, p, q, h, b, true).await
+}
+async fn webhook_test(st: State<AppState>, m: Method, p: Path<String>, q: Query<HashMap<String, String>>, h: HeaderMap, b: Bytes) -> R<Response> {
+    webhook(st, m, p, q, h, b, false).await
+}
+
+async fn webhook(
+    State(s): State<AppState>,
+    method: Method,
+    Path(path): Path<String>,
+    Query(query): Query<HashMap<String, String>>,
+    headers: HeaderMap,
+    body: Bytes,
+    live: bool,
+) -> R<Response> {
+    let path = path.trim_matches('/').to_string();
+    let found = s.db.list_workflows()?.into_iter().find_map(|wf| {
+        if live && !wf.active {
+            return None;
+        }
+        let node = wf.nodes.iter().find(|n| {
+            n.kind == "trigger.webhook"
+                && n.param_str("path").unwrap_or("").trim_matches('/') == path
+                && matches!(n.param_str("method").unwrap_or("ANY"), m if m == "ANY" || m.eq_ignore_ascii_case(method.as_str()))
+        })?;
+        let id = node.id.clone();
+        Some((wf, id))
+    });
+    let Some((wf, start)) = found else {
+        let hint = if live { " (is the workflow active?)" } else { "" };
+        return Err(ApiErr(StatusCode::NOT_FOUND, format!("no webhook for {} /{}{}", method, path, hint)));
+    };
+    let text = String::from_utf8_lossy(&body).to_string();
+    let body_json = if text.is_empty() { Value::Null } else { serde_json::from_str(&text).unwrap_or(Value::String(text)) };
+    let hdrs: serde_json::Map<String, Value> = headers
+        .iter()
+        .filter(|(k, _)| k.as_str() != "authorization" && k.as_str() != "cookie")
+        .filter_map(|(k, v)| v.to_str().ok().map(|v| (k.to_string(), json!(v))))
+        .collect();
+    let item = json!({ "body": body_json, "query": query, "headers": hdrs, "method": method.as_str() });
+    let ex = engine::execute(&wf, Some(&start), vec![item], if live { "webhook" } else { "webhook-test" }, s.http.clone()).await;
+    s.db.insert_execution(&ex)?;
+    if let Some(r) = &ex.response {
+        let code = r["status"].as_u64().and_then(|c| StatusCode::from_u16(c as u16).ok()).unwrap_or(StatusCode::OK);
+        return Ok((code, Json(r["body"].clone())).into_response());
+    }
+    let code = if ex.status == "error" { StatusCode::INTERNAL_SERVER_ERROR } else { StatusCode::OK };
+    Ok((code, Json(json!({ "executionId": ex.id, "status": ex.status, "error": ex.error }))).into_response())
+}
+
+async fn static_ui(uri: Uri) -> Response {
+    let path = uri.path().trim_start_matches('/');
+    let file = if path.is_empty() { None } else { UI.get_file(path) };
+    let file = file.or_else(|| UI.get_file("index.html"));
+    match file {
+        Some(f) => {
+            let mime = match f.path().extension().and_then(|e| e.to_str()).unwrap_or("") {
+                "html" => "text/html; charset=utf-8",
+                "js" => "application/javascript",
+                "css" => "text/css",
+                "svg" => "image/svg+xml",
+                "png" => "image/png",
+                "woff2" => "font/woff2",
+                "json" => "application/json",
+                _ => "application/octet-stream",
+            };
+            ([(header::CONTENT_TYPE, mime)], f.contents()).into_response()
+        }
+        None => (StatusCode::NOT_FOUND, "UI not built").into_response(),
+    }
+}
