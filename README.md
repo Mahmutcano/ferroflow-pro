@@ -27,7 +27,7 @@ The throughput figure was measured on the first release (Linux x86-64, Python cl
 
 ## The editor
 
-- **Canvas:** left-to-right flow, square step icons with the name underneath, trigger steps with a rounded left edge, `+` on every free output, hover an edge to insert a step or delete the connection, item counts on edges after a run.
+- **Canvas:** left-to-right flow, square steps with real app logos (Slack, Telegram, Sheets, Notion…) and the name underneath, trigger steps with a rounded left edge, `+` on every free output, hover an edge to insert a step or delete the connection, item counts on edges after a run.
 - **Node panel:** press `Tab` or click `+` to search steps by category (AI, apps, data, flow, triggers).
 - **Step editor (double-click):** Input | Parameters | Output. Input and output show Schema, Table or JSON. Drag any field from the input onto a parameter to insert `{{ $json.field }}`; a live preview shows the value for the first item.
 - **AI Agent:** a wide step with a *Tool* port underneath. Connect HTTP Request, Code, Slack, Sheets, Postgres and other steps as tools; the agent decides when to call them. Conversation memory is kept per session.
