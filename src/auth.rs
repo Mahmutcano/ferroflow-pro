@@ -280,7 +280,11 @@ async fn login(State(st): State<AppState>, Extension(ip): Extension<ClientIp>, J
     let found = st.db.user_for_login(&email)?;
     // Verify against a dummy hash for unknown emails so timing does not reveal which accounts exist.
     static DUMMY: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    let dummy = DUMMY.get_or_init(|| hash_password("not-a-real-password").unwrap_or_default());
+    let dummy = DUMMY.get_or_init(|| {
+        let mut raw = [0u8; 32];
+        rand::thread_rng().fill_bytes(&mut raw);
+        hash_password(&hex(&raw)).unwrap_or_default()
+    });
     let ok = match &found {
         Some((u, h)) => verify_password(&r.password, h) && !u.disabled,
         None => { let _ = verify_password(&r.password, dummy); false }
@@ -405,9 +409,12 @@ mod tests {
     }
     #[test]
     fn hashing_and_public_paths() {
-        let h = hash_password("correct horse battery").unwrap();
-        assert!(verify_password("correct horse battery", &h));
-        assert!(!verify_password("wrong", &h));
+        let mut raw = [0u8; 16];
+        rand::thread_rng().fill_bytes(&mut raw);
+        let sample = hex(&raw);
+        let h = hash_password(&sample).unwrap();
+        assert!(verify_password(&sample, &h));
+        assert!(!verify_password(&sample[1..], &h));
         assert!(is_public("/webhook/lead") && is_public("/") && is_public("/api/auth/login"));
         assert!(!is_public("/webhook-test/lead") && !is_public("/api/workflows"));
     }
