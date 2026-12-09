@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  Plus, Search, Trash2, KeyRound, FlaskConical, MessageSquare, Loader2, CheckCircle2, XCircle, Workflow as WfIcon, PanelLeftClose, PanelLeft,
+  Plus, Search, Trash2, KeyRound, FlaskConical, MessageSquare, Loader2, CheckCircle2, XCircle, Workflow as WfIcon, PanelLeftClose, PanelLeft, Undo2, Redo2, Sparkles, FileInput, Wand2,
 } from "lucide-react";
 import { api } from "./api";
 import { Canvas, nodeW, isTrigger, type AddContext } from "./Canvas";
@@ -9,6 +9,8 @@ import { NDV } from "./NDV";
 import { CredentialsModal } from "./Credentials";
 import { ChatPanel } from "./ChatPanel";
 import { AISetup, AiChip } from "./AISetup";
+import { Composer } from "./Composer";
+import { ImportModal } from "./ImportModal";
 import { NODE, type AiStatus, type Catalog, type Credential, type Execution, type ExecutionSummary, type FlowNode, type NodeRun, type NodeType, type Workflow } from "./types";
 
 /** Ferroflow mark: an "F" drawn as a small workflow graph; the clay dot is the trigger. */
@@ -78,6 +80,13 @@ export default function App() {
   const [fitKey, setFitKey] = useState("0");
   const [ai, setAi] = useState<AiStatus | null>(null);
   const [aiModal, setAiModal] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
+  const [building, setBuilding] = useState(false);
+  const [proposal, setProposal] = useState<{ before: Workflow; title: string; summary: string; warnings: string[] } | null>(null);
+  // Undo/redo: snapshots of the workflow; rapid changes (dragging, typing) are merged into one step.
+  const [undoStack, setUndo] = useState<Workflow[]>([]);
+  const [redoStack, setRedo] = useState<Workflow[]>([]);
+  const lastPush = useRef(0);
 
   const types = useMemo<Record<string, NodeType>>(() => Object.fromEntries((catalog?.nodes ?? []).map((t) => [t.kind, t])), [catalog]);
   const dirty = wf ? JSON.stringify(wf) !== saved : false;
@@ -89,6 +98,36 @@ export default function App() {
     window.setTimeout(() => setToast(null), 3400);
   };
 
+  /** Apply an edit made by the user and record it for undo. */
+  const change = useCallback((next: Workflow, opts?: { force?: boolean }) => {
+    setWf((cur) => {
+      if (cur && cur !== next) {
+        const now = Date.now();
+        if (opts?.force || now - lastPush.current > 600) setUndo((u) => [...u.slice(-79), cur]);
+        lastPush.current = now;
+        setRedo([]);
+      }
+      return next;
+    });
+  }, []);
+
+  const undo = useCallback(() => {
+    if (!wf || !undoStack.length) return;
+    const prev = undoStack[undoStack.length - 1];
+    setUndo(undoStack.slice(0, -1));
+    setRedo((r) => [...r, wf]);
+    setWf(prev);
+    lastPush.current = 0;
+  }, [wf, undoStack]);
+  const redo = useCallback(() => {
+    if (!wf || !redoStack.length) return;
+    const next = redoStack[redoStack.length - 1];
+    setRedo(redoStack.slice(0, -1));
+    setUndo((u) => [...u, wf]);
+    setWf(next);
+    lastPush.current = 0;
+  }, [wf, redoStack]);
+
   const refresh = useCallback(async () => {
     const l = await api.list();
     setList(l);
@@ -98,6 +137,9 @@ export default function App() {
 
   const open = (w: Workflow) => {
     setWf(w);
+    setUndo([]);
+    setRedo([]);
+    setProposal(null);
     setSaved(JSON.stringify(w));
     setSelected(null);
     setLastRun(null);
@@ -153,7 +195,6 @@ export default function App() {
       if (ex.status === "error") {
         const msg = ex.nodeRuns.find((r) => r.error)?.error ?? ex.error ?? "";
         if (msg.includes("AI is not set up") || msg.includes("missing API key")) setAiModal(true);
-        notify("err", ex.error || "A step failed — open it to see why");
       }
       if (wf.id) refresh();
     } catch (e: any) {
@@ -167,7 +208,6 @@ export default function App() {
     const w: Workflow = { id: "", name: "My workflow", active: false, nodes: [], edges: [] };
     open(w);
     setSaved("");
-    setCreator({});
   };
 
   const creatorMode = (ctx: AddContext): "trigger" | "step" | "tool" => {
@@ -228,7 +268,7 @@ export default function App() {
       }
     }
     const next = { ...wf, nodes: [...nodes, n], edges };
-    setWf(next);
+    change(next, { force: true });
     setSelected(n.id);
     setCreator(null);
     if (!wf.nodes.length) setFitKey(String(Date.now()));
@@ -238,8 +278,49 @@ export default function App() {
 
   const deleteNode = (id: string) => {
     if (!wf) return;
-    setWf({ ...wf, nodes: wf.nodes.filter((n) => n.id !== id), edges: wf.edges.filter((e) => e.source !== id && e.target !== id) });
+    change({ ...wf, nodes: wf.nodes.filter((n) => n.id !== id), edges: wf.edges.filter((e) => e.source !== id && e.target !== id) }, { force: true });
     setSelected(null);
+  };
+
+  /** Ask the AI for a new or changed workflow and show it as a proposal the user keeps or discards. */
+  const buildWithAi = async (prompt: string, error?: string) => {
+    if (!wf) return;
+    if (!ai?.configured) { setAiModal(true); return; }
+    setBuilding(true);
+    setNdv(null);
+    setCreator(null);
+    try {
+      const r = await api.aiBuild({ prompt, workflow: wf.nodes.length ? wf : null, error });
+      const before = wf;
+      const next = { ...r.workflow, id: wf.id, active: wf.active } as Workflow;
+      if (!wf.nodes.length && wf.name !== "My workflow") next.name = wf.name;
+      setUndo((u) => [...u.slice(-79), before]);
+      setRedo([]);
+      setWf(next);
+      setLastRun(null);
+      setProposal({ before, title: error ? "AI fix" : before.nodes.length ? "AI changes" : "AI draft", summary: r.summary, warnings: r.warnings });
+      setFitKey(String(Date.now()));
+    } catch (e: any) {
+      notify("err", e.message);
+    } finally {
+      setBuilding(false);
+    }
+  };
+
+  const fixWithAi = () => {
+    if (!lastRun) return;
+    const bad = lastRun.nodeRuns.find((r) => r.status === "error");
+    const msg = bad ? `Step “${bad.name}” (${bad.kind}) failed: ${bad.error}` : lastRun.error || "The workflow failed.";
+    buildWithAi("", msg);
+  };
+
+  const importJson = async (json: unknown) => {
+    const r = await api.importN8n(json);
+    const w = { ...r.workflow, id: "", active: false } as Workflow;
+    open(w);
+    setSaved("");
+    setProposal({ before: { id: "", name: "My workflow", active: false, nodes: [], edges: [] }, title: "Imported from n8n",
+      summary: `${w.nodes.length} steps imported. Review them, choose credentials again, then save.`, warnings: r.warnings });
   };
 
   const toggleActive = async () => {
@@ -279,7 +360,9 @@ export default function App() {
       const typing = ["INPUT", "TEXTAREA", "SELECT"].includes((e.target as HTMLElement).tagName);
       if ((e.metaKey || e.ctrlKey) && e.key === "s") { e.preventDefault(); save(); return; }
       if ((e.metaKey || e.ctrlKey) && e.key === "Enter") { e.preventDefault(); run(); return; }
-      if (typing || ndv || credModal || tab !== "editor") return;
+      if (typing || ndv || credModal || aiModal || importOpen || tab !== "editor") return;
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z") { e.preventDefault(); if (e.shiftKey) redo(); else undo(); return; }
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "y") { e.preventDefault(); redo(); return; }
       if ((e.key === "Delete" || e.key === "Backspace") && selected) { e.preventDefault(); deleteNode(selected); }
       else if (e.key === "Enter" && selected) { e.preventDefault(); setNdv(selected); }
       else if (e.key === "Tab" || e.key === "n") { e.preventDefault(); setCreator({}); }
@@ -288,6 +371,23 @@ export default function App() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
+  });
+
+  // Paste n8n JSON anywhere on the editor to import it.
+  useEffect(() => {
+    const onPaste = (e: ClipboardEvent) => {
+      const el = e.target as HTMLElement;
+      if (["INPUT", "TEXTAREA"].includes(el.tagName) || el.isContentEditable) return;
+      const text = e.clipboardData?.getData("text") ?? "";
+      if (!text.includes('"nodes"') || !text.includes('"connections"')) return;
+      try {
+        const json = JSON.parse(text);
+        e.preventDefault();
+        importJson(json).catch((err) => notify("err", err.message));
+      } catch { /* not JSON */ }
+    };
+    window.addEventListener("paste", onPaste);
+    return () => window.removeEventListener("paste", onPaste);
   });
 
   const ndvNode = wf?.nodes.find((n) => n.id === ndv);
@@ -326,6 +426,7 @@ export default function App() {
               {!filtered.length && <li className="muted small pad">No workflows.</li>}
             </ul>
             <span className="grow" />
+            <button className="side-link" onClick={() => setImportOpen(true)}><FileInput size={15} /> Import from n8n</button>
             <AiChip status={ai} onClick={() => setAiModal(true)} />
             <button className="side-link" onClick={() => setCredModal({})}><KeyRound size={15} /> Credentials <span className="badge">{creds.length}</span></button>
           </>
@@ -346,8 +447,12 @@ export default function App() {
             <header className="topbar">
               <div className="crumb">
                 <WfIcon size={15} className="muted" aria-hidden="true" />
-                <input className="wf-name" value={wf.name} onChange={(e) => setWf({ ...wf, name: e.target.value })} aria-label="Workflow name" />
+                <input className="wf-name" value={wf.name} onChange={(e) => change({ ...wf, name: e.target.value })} aria-label="Workflow name" />
                 {dirty && <span className="unsaved">Unsaved</span>}
+                <span className="undo-group">
+                  <button className="icon-btn" onClick={undo} disabled={!undoStack.length || tab !== "editor"} aria-label="Undo" title="Undo (Ctrl+Z)"><Undo2 size={15} /></button>
+                  <button className="icon-btn" onClick={redo} disabled={!redoStack.length || tab !== "editor"} aria-label="Redo" title="Redo (Ctrl+Shift+Z)"><Redo2 size={15} /></button>
+                </span>
               </div>
               <div className="tabs center" role="tablist">
                 <button role="tab" aria-selected={tab === "editor"} className={tab === "editor" ? "on" : ""} onClick={() => { setTab("editor"); setFitKey(String(Date.now())); }}>Editor</button>
@@ -370,27 +475,53 @@ export default function App() {
                   types={types}
                   selected={selected}
                   onSelect={setSelected}
-                  onChange={setWf}
+                  onChange={change}
                   onOpen={setNdv}
                   onAdd={(ctx) => setCreator(ctx)}
                   onRunNode={() => run()}
                   runs={runs}
                   running={running}
                   fitKey={fitKey}
+                  hideEmpty
                 />
                 <button className="fab" onClick={() => setCreator(creator ? null : {})} aria-label="Open nodes panel" title="Add node (Tab)"><Plus size={20} /></button>
+                {wf.nodes.length === 0 && !creator && (
+                  <Composer mode="create" busy={building} aiReady={!!ai?.configured} onSubmit={(p) => buildWithAi(p)} onSetupAi={() => setAiModal(true)} onManual={() => setCreator({})} />
+                )}
                 {wf.nodes.length > 0 && (
                   <div className="run-bar">
-                    <button className="btn run" onClick={run} disabled={running} title="Ctrl+Enter">
+                    {!proposal && <Composer mode="edit" busy={building} aiReady={!!ai?.configured} onSubmit={(p) => buildWithAi(p)} onSetupAi={() => setAiModal(true)} />}
+                    <button className="btn run" onClick={run} disabled={running || building} title="Ctrl+Enter">
                       {running ? <Loader2 size={15} className="spin" /> : <FlaskConical size={15} />} Test workflow
                     </button>
                     {hasChat && <button className="btn" onClick={() => setChat(!chat)}><MessageSquare size={15} /> {chat ? "Hide chat" : "Open chat"}</button>}
                   </div>
                 )}
-                {lastRun && !running && (
+                {building && (
+                  <div className="building" role="status"><Loader2 size={15} className="spin" /> AI is building your workflow…</div>
+                )}
+                {proposal && !building && (
+                  <div className="proposal" role="dialog" aria-label={proposal.title}>
+                    <div className="proposal-head"><Sparkles size={15} /> <b>{proposal.title}</b><span className="muted small">— review the steps on the canvas</span></div>
+                    {proposal.summary && <p className="proposal-sum">{proposal.summary}</p>}
+                    {proposal.warnings.length > 0 && (
+                      <ul className="proposal-warn">{proposal.warnings.map((w, i) => <li key={i}>{w}</li>)}</ul>
+                    )}
+                    <div className="row gap8 end">
+                      <button className="btn" onClick={() => { setWf(proposal.before); setUndo((u) => u.slice(0, -1)); setProposal(null); setFitKey(String(Date.now())); }}>Discard</button>
+                      <button className="btn primary" onClick={() => setProposal(null)}>Keep</button>
+                    </div>
+                  </div>
+                )}
+                {lastRun && !running && !proposal && !building && (
                   <div className={`run-result ${lastRun.status}`} role="status">
                     {lastRun.status === "success" ? <CheckCircle2 size={14} /> : <XCircle size={14} />}
-                    {lastRun.status === "success" ? "Workflow executed successfully" : "Workflow failed"} · {lastRun.durationMs} ms
+                    <span className="ellipsis" title={lastRun.nodeRuns.find((r) => r.error)?.error ?? ""}>
+                      {lastRun.status === "success" ? "Workflow executed successfully" : `${lastRun.nodeRuns.find((r) => r.error)?.name ?? "Workflow"} failed — double-click it for details`} · {lastRun.durationMs} ms
+                    </span>
+                    {lastRun.status === "error" && (
+                      <button className="btn sm fix-btn" onClick={fixWithAi}><Wand2 size={13} /> Fix with AI</button>
+                    )}
                   </div>
                 )}
                 {creator && catalog && (
@@ -440,7 +571,7 @@ export default function App() {
           runs={runs}
           credentials={creds}
           running={running}
-          onChange={(n) => setWf({ ...wf, nodes: wf.nodes.map((x) => (x.id === n.id ? n : x)) })}
+          onChange={(n) => change({ ...wf, nodes: wf.nodes.map((x) => (x.id === n.id ? n : x)) })}
           onRun={() => run()}
           onNewCredential={(type, assign) => setCredModal({ type, assign })}
           onOpenChat={() => { setNdv(null); setChat(true); }}
@@ -459,6 +590,8 @@ export default function App() {
           onClose={() => setCredModal(null)}
         />
       )}
+
+      {importOpen && <ImportModal onImport={importJson} onClose={() => setImportOpen(false)} />}
 
       {aiModal && <AISetup status={ai} onSaved={(st) => { setAi(st); notify("ok", st.configured ? "AI connected" : "AI disconnected"); }} onClose={() => setAiModal(false)} />}
 

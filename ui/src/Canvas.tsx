@@ -25,6 +25,7 @@ interface Props {
   running: boolean;
   fitKey: string;
   readOnly?: boolean;
+  hideEmpty?: boolean;
 }
 
 const uid = () => Math.random().toString(36).slice(2, 10);
@@ -81,7 +82,7 @@ export function subtitle(n: FlowNode): string {
 }
 
 export function Canvas(props: Props) {
-  const { workflow, types, selected, onSelect, onChange, onOpen, onAdd, onRunNode, runs, running, fitKey, readOnly } = props;
+  const { workflow, types, selected, onSelect, onChange, onOpen, onAdd, onRunNode, runs, running, fitKey, readOnly, hideEmpty } = props;
   const wrapRef = useRef<HTMLDivElement>(null);
   const [pan, setPan] = useState<Pos>({ x: 0, y: 0 });
   const [zoom, setZoom] = useState(1);
@@ -109,7 +110,7 @@ export function Canvas(props: Props) {
     const xs = nodes.map((n) => n.position.x), ys = nodes.map((n) => n.position.y);
     const xe = nodes.map((n) => n.position.x + nodeW(types[n.kind]));
     const minX = Math.min(...xs) - 80, maxX = Math.max(...xe) + 120;
-    const minY = Math.min(...ys) - 70, maxY = Math.max(...ys) + NODE + 90;
+    const minY = Math.min(...ys) - 70, maxY = Math.max(...ys) + NODE + 150;
     const z = Math.min(1.1, Math.max(0.3, Math.min(el.clientWidth / (maxX - minX), el.clientHeight / (maxY - minY))));
     setZoom(z);
     setPan({ x: (el.clientWidth - (maxX - minX) * z) / 2 - minX * z, y: (el.clientHeight - (maxY - minY) * z) / 2 - minY * z });
@@ -386,7 +387,7 @@ export function Canvas(props: Props) {
         })}
       </div>
 
-      {workflow.nodes.length === 0 && !readOnly && (
+      {workflow.nodes.length === 0 && !readOnly && !hideEmpty && (
         <button className="empty-add" onMouseDown={(e) => e.stopPropagation()} onClick={() => onAdd({})}>
           <span className="empty-plus"><Plus size={30} strokeWidth={1.6} /></span>
           <span>Add first step…</span>

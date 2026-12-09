@@ -129,7 +129,15 @@ pub fn eval(engine: &Engine, expr: &str, ctx: &Ctx) -> Result<Value> {
     let mut scope = scope_for(ctx);
     let d: Dynamic = engine
         .eval_with_scope(&mut scope, expr)
-        .map_err(|e| anyhow!("expression `{}` failed: {}", expr.trim(), e))?;
+        .map_err(|e| {
+            let msg = e.to_string();
+            if msg.contains("not registered for type '()'") || msg.contains("Unknown property") {
+                let field = msg.split('\'').nth(1).unwrap_or("?");
+                anyhow!("expression `{}` failed: the data has no field '{}' here (or something before it is empty). Check the field name, or run the previous step to see its data.", expr.trim(), field)
+            } else {
+                anyhow!("expression `{}` failed: {}", expr.trim(), msg)
+            }
+        })?;
     Ok(from_dyn(&d))
 }
 

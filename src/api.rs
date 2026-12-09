@@ -60,6 +60,8 @@ pub fn router(state: AppState) -> Router {
         .route("/api/credentials/:id", axum::routing::put(update_cred).delete(delete_cred))
         .route("/api/ai", get(ai_status).put(ai_save).delete(ai_clear))
         .route("/api/ai/test", post(ai_test))
+        .route("/api/ai/build", post(ai_build))
+        .route("/api/import/n8n", post(import_n8n))
         .route("/api/chat", post(chat_draft))
         .route("/api/workflows/:id/chat", post(chat_saved))
         .route("/webhook/*path", any(webhook_live))
@@ -287,6 +289,30 @@ async fn ai_test(State(s): State<AppState>, Json(mut r): Json<crate::ai::AiSetti
         Ok(models) => json!({ "ok": true, "models": models, "message": format!("Connected. {} model(s) available.", models.len()) }),
         Err(e) => json!({ "ok": false, "message": e.to_string() }),
     }))
+}
+
+#[derive(Deserialize)]
+struct BuildReq {
+    #[serde(default)]
+    prompt: String,
+    workflow: Option<Value>,
+    error: Option<String>,
+}
+
+/// Propose a workflow (new, edited or fixed). Nothing is saved: the editor shows it as a preview.
+async fn ai_build(State(s): State<AppState>, Json(r): Json<BuildReq>) -> R<Json<Value>> {
+    if r.prompt.trim().is_empty() && r.error.is_none() {
+        return Err(ApiErr(StatusCode::BAD_REQUEST, "Describe what the workflow should do.".into()));
+    }
+    let b = crate::builder::build(&s.http, &s.db, &s.vault, &r.prompt, r.workflow.as_ref(), r.error.as_deref())
+        .await
+        .map_err(|e| ApiErr(StatusCode::UNPROCESSABLE_ENTITY, e.to_string()))?;
+    Ok(Json(json!({ "workflow": b.workflow, "summary": b.summary, "warnings": b.warnings })))
+}
+
+async fn import_n8n(Json(src): Json<Value>) -> R<Json<Value>> {
+    let (wf, warnings) = crate::n8n::import(&src).map_err(|e| ApiErr(StatusCode::BAD_REQUEST, e.to_string()))?;
+    Ok(Json(json!({ "workflow": wf, "warnings": warnings })))
 }
 
 async fn list_creds(State(s): State<AppState>) -> R<Json<Vec<Value>>> {

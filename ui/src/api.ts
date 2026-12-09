@@ -29,6 +29,9 @@ export const api = {
   aiClear: () => req<AiStatus>("DELETE", "/api/ai"),
   aiTest: (b: { provider: string; apiKey: string; baseUrl: string; model: string }) =>
     req<{ ok: boolean; message: string; models?: string[] }>("POST", "/api/ai/test", b),
+  aiBuild: (b: { prompt: string; workflow?: Workflow | null; error?: string }) =>
+    req<{ workflow: Workflow; summary: string; warnings: string[] }>("POST", "/api/ai/build", b),
+  importN8n: (json: unknown) => req<{ workflow: Workflow; warnings: string[] }>("POST", "/api/import/n8n", json),
   credentials: () => req<Credential[]>("GET", "/api/credentials"),
   createCredential: (c: { name: string; type: string; data: Record<string, any> }) => req<Credential>("POST", "/api/credentials", c),
   updateCredential: (id: string, c: { name: string; type: string; data: Record<string, any> }) => req<Credential>("PUT", `/api/credentials/${id}`, c),

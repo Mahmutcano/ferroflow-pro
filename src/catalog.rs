@@ -93,7 +93,9 @@ pub fn catalog() -> Value {
           "description": "Runs when an HTTP request hits /webhook/<path>.", "inputs": 0, "outputs": ["main"],
           "fields": [
             { "key": "path", "label": "Path", "type": "text", "default": "my-hook" },
-            { "key": "method", "label": "HTTP method", "type": "select", "options": ["ANY","POST","GET","PUT"], "default": "POST" } ] },
+            { "key": "method", "label": "HTTP method", "type": "select", "options": ["ANY","POST","GET","PUT"], "default": "POST" },
+            { "key": "sample", "label": "Test data (used by Test workflow)", "type": "code",
+              "default": "{\n  \"body\": { \"name\": \"Ada\", \"email\": \"ada@example.com\", \"message\": \"Hi, I'd like a demo\" }\n}" } ] },
         { "kind": "trigger.schedule", "label": "Schedule", "category": "Triggers", "color": "#6366F1", "icon": "clock",
           "description": "Runs on a cron schedule (UTC).", "inputs": 0, "outputs": ["main"],
           "fields": [ { "key": "cron", "label": "Cron expression", "type": "text", "default": "0 9 * * Mon-Fri",

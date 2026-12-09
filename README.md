@@ -25,6 +25,24 @@
 
 The throughput figure was measured on the first release (Linux x86-64, Python client sending 2,000 runs with 32 in parallel); size and memory on the current build. Re-run them on your own hardware before quoting them.
 
+## Build with a prompt
+
+Describe the automation in plain words — in any language — and Ferroflow's AI proposes the steps on the canvas:
+
+> *“When a form is submitted, score the lead with AI, post hot leads to Slack and add every lead to Google Sheets.”*
+
+- **Nothing is applied blindly.** The proposal appears on the canvas with a short summary and any warnings; you press **Keep** or **Discard**.
+- **Change it the same way:** “after Slack, also notify Telegram”. Steps you keep retain their position and credentials.
+- **Fix with AI:** when a test run fails, one click sends the error to the AI, which proposes a corrected workflow.
+- **Safe by construction:** the proposal is checked against the step catalog — unknown step types and impossible connections are dropped and listed, and the AI can never fill in credentials or secrets.
+- **Undo/redo** for every change (`Ctrl/⌘+Z`, `Ctrl/⌘+Shift+Z`).
+
+Uses the model connected in AI settings; a local Ollama model works too.
+
+## Import from n8n
+
+Copy a workflow in n8n (`Ctrl+A`, `Ctrl+C`) and paste it onto the Ferroflow canvas, or use **Import from n8n** in the sidebar (paste or upload the `.json`). Triggers, HTTP Request, Edit Fields, If/Filter, Wait, Split Out, Respond to Webhook, AI Agent (with its model, memory and tools), Basic LLM and the app nodes are converted with their settings. n8n JavaScript Code nodes are kept as comments, and unknown nodes become deactivated placeholders, each listed in a warning so nothing is lost silently. Credentials must be chosen again (n8n does not export them).
+
 ## The editor
 
 - **Canvas:** left-to-right flow, square steps with real app logos (Slack, Telegram, Sheets, Notion…) and the name underneath, trigger steps with a rounded left edge, `+` on every free output, hover an edge to insert a step or delete the connection, item counts on edges after a run.
@@ -118,6 +136,8 @@ POST   /api/workflows/:id/run         (body = input items)
 POST   /api/run                       { workflow, startNodeId?, input? }  run an unsaved draft
 GET    /api/executions?workflowId=…   GET  /api/executions/:id
 GET    /api/ai                        PUT /api/ai   DELETE /api/ai   (workspace AI model)
+POST   /api/ai/build                  { prompt, workflow?, error? } → proposed workflow (not saved)
+POST   /api/import/n8n                n8n workflow JSON → Ferroflow workflow + warnings
 POST   /api/ai/test                   { provider, apiKey?, baseUrl?, model? } → models
 POST   /api/chat                      { workflow, message, sessionId }  chat with a draft
 POST   /api/workflows/:id/chat        { message, sessionId }
@@ -133,6 +153,9 @@ src/engine.rs   graph executor (queue-based, retries, error routing, step limit)
 src/nodes.rs    built-in steps (HTTP, LLM, AI Agent, script, if, set…)
 src/apps.rs     app steps (Slack, Telegram, Sheets, Notion, Postgres…)
 src/vault.rs    AES-256-GCM credential encryption
+src/ai.rs       workspace AI model settings and connection test
+src/builder.rs  prompt → workflow: catalog-aware prompt, validation, auto-layout
+src/n8n.rs      n8n workflow importer
 src/expr.rs     {{ }} template engine on Rhai
 src/api.rs      REST API, webhooks, embedded editor
 src/db.rs       SQLite storage with per-workflow retention (last 500 runs)
@@ -143,6 +166,7 @@ ui/             React editor (built into the binary via include_dir)
 
 - OAuth connections (Google, Slack, HubSpot) in addition to tokens
 - Sub-workflows as agent tools, MCP client/server, pinned test data
+- Switch, Merge and Loop steps
 - Live-service test suite for every app step
 - Queue mode with several workers on Postgres
 - Import of n8n workflow JSON
@@ -151,4 +175,4 @@ ui/             React editor (built into the binary via include_dir)
 
 ## Testing status
 
-The engine, expressions, AI Agent loop (tool calls and memory, against a mock OpenAI-compatible server), credential encryption, the Discord step (against a local mock) and the editor flows (add steps, drag a field into a parameter, execute, chat, executions) are tested. The other app steps build their requests from each service's public API documentation but **have not yet been run against the live services**; try each with your own account before relying on it.
+The prompt builder (create, edit, fix; against a mock model), the n8n importer (unit test with agent, tools, memory, If and unknown nodes), the engine, expressions, AI Agent loop (tool calls and memory, against a mock OpenAI-compatible server), credential encryption, the Discord step (against a local mock) and the editor flows (add steps, drag a field into a parameter, execute, chat, executions) are tested. The other app steps build their requests from each service's public API documentation but **have not yet been run against the live services**; try each with your own account before relying on it.

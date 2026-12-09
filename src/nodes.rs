@@ -268,7 +268,7 @@ async fn http_call(client: &reqwest::Client, p: &Value) -> Result<Value> {
     Ok(json!({ "status": status, "headers": headers, "body": body }))
 }
 
-fn strip_fences(t: &str) -> &str {
+pub fn strip_fences(t: &str) -> &str {
     let t = t.trim();
     let t = t.strip_prefix("```json").or_else(|| t.strip_prefix("```")).unwrap_or(t);
     t.strip_suffix("```").unwrap_or(t).trim()

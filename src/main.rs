@@ -1,6 +1,8 @@
 #![recursion_limit = "512"]
 mod ai;
 mod api;
+mod builder;
+mod n8n;
 mod apps;
 mod vault;
 mod catalog;

@@ -34,6 +34,10 @@ Kaynaklar: n8n.io/pricing, make.com/pricing, zapier.com/pricing ve bunları Eyl�
 
 Lisans önerisi: Çekirdek **AGPL-3.0**, beyaz etiket ve ekip özellikleri ticari lisans. Böylece "gerçek açık kaynak" diyebiliriz, ama büyük bir şirket kodu alıp bulut hizmeti olarak satamaz.
 
+## Yeni: "Yaz, kursun" + n8n'den tek tıkla geçiş
+- **Prompt ile otomasyon:** Kullanıcı ne istediğini Türkçe yazar, AI adımları kurar; kullanıcı önce önizler, sonra "Tut" der. Hata olursa "AI ile düzelt". n8n'de bu özellik bulut planlarına bağlı; bizde kendi sunucunda, istersen ücretsiz yerel modelle (Ollama) çalışıyor.
+- **n8n içe aktarma:** n8n'den kopyala, Ferroflow'a yapıştır. AI Agent'ın modeli, hafızası ve araçları dahil taşınıyor; taşınamayan her şey uyarı olarak listeleniyor. Satış konuşması: "Mevcut n8n akışlarını 1 dakikada taşı."
+
 ## 90 günlük yol haritası
 - **Ay 1 (kısmen yapıldı):** Şifreli kimlik bilgisi kasası ✔, araç çağıran ve hafızalı AI Agent ✔, 12 uygulama adımı ✔. Kalan: OAuth bağlantıları (Google, Slack), uygulama adımlarını gerçek hesaplarla test, 20 hazır şablon.
 - **Ay 2:** n8n workflow içe aktarıcı (geçişi kolaylaştırmak için en güçlü silah), çoklu kullanıcı, beyaz etiket teması.
