@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
-  Plus, Search, Trash2, Zap, KeyRound, FlaskConical, MessageSquare, Loader2, CheckCircle2, XCircle, Workflow as WfIcon, PanelLeftClose, PanelLeft,
+  Plus, Search, Trash2, KeyRound, FlaskConical, MessageSquare, Loader2, CheckCircle2, XCircle, Workflow as WfIcon, PanelLeftClose, PanelLeft,
 } from "lucide-react";
 import { api } from "./api";
 import { Canvas, nodeW, isTrigger, type AddContext } from "./Canvas";
@@ -9,6 +9,21 @@ import { NDV } from "./NDV";
 import { CredentialsModal } from "./Credentials";
 import { ChatPanel } from "./ChatPanel";
 import { NODE, type Catalog, type Credential, type Execution, type ExecutionSummary, type FlowNode, type NodeRun, type NodeType, type Workflow } from "./types";
+
+/** Ferroflow mark: an "F" drawn as a small workflow graph; the clay dot is the trigger. */
+function FerroMark({ size = 26 }: { size?: number }) {
+  return (
+    <svg className="logo-mark" width={size} height={size} viewBox="0 0 32 32" aria-hidden="true">
+      <rect width="32" height="32" rx="7.5" className="logo-tile" />
+      <g fill="none" strokeWidth="2.2" strokeLinecap="round" className="logo-ink">
+        <path d="M10.5 22.5V9.5" /><path d="M10.5 9.5H20" /><path d="M10.5 16C13.5 16 14 16 17 16" />
+      </g>
+      <circle cx="10.5" cy="23" r="2.6" fill="#D97757" />
+      <circle cx="21.4" cy="9.5" r="2.4" className="logo-dot" />
+      <circle cx="18.4" cy="16" r="2.4" className="logo-dot" />
+    </svg>
+  );
+}
 
 const uid = () => Math.random().toString(36).slice(2, 10);
 
@@ -269,7 +284,7 @@ export default function App() {
       {/* ---------- sidebar */}
       <nav className={`sidebar ${side ? "" : "collapsed"}`} aria-label="Main">
         <div className="brand">
-          <span className="logo"><Zap size={15} color="#fff" fill="#fff" /></span>
+          <FerroMark size={26} />
           {side && <b>Ferroflow</b>}
           <span className="grow" />
           <button className="icon-btn" onClick={() => setSide(!side)} aria-label={side ? "Collapse sidebar" : "Expand sidebar"}>
