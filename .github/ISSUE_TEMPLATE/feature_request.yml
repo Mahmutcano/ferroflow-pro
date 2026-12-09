@@ -1,0 +1,16 @@
+name: Feature or integration request
+description: Suggest a new step, integration or improvement
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What do you want to automate?
+      description: Describe the task in your own words. Concrete examples help most.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would help?
+      description: A new app step, a new feature, a change to an existing step…

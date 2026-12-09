@@ -1,0 +1,19 @@
+name: Community export check
+
+# Pro repository only: make sure the AGPL community edition still builds without Pro code.
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  export:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Export and build the community edition
+        run: scripts/export-community.sh "$RUNNER_TEMP/ferroflow-community" --check

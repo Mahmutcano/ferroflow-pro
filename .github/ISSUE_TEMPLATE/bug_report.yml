@@ -1,0 +1,32 @@
+name: Bug report
+description: Something does not work as expected
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What did you do, what did you expect, and what happened instead?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: If you can, attach the workflow JSON (remove any secrets first).
+  - type: input
+    id: version
+    attributes:
+      label: Ferroflow version
+      description: Shown at /api/health
+      placeholder: "0.1.0"
+  - type: dropdown
+    id: install
+    attributes:
+      label: How do you run it?
+      options: [Release binary, Docker, Built from source]
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs or error messages
+      render: text

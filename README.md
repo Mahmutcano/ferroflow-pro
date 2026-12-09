@@ -1,3 +1,5 @@
+> **Ferroflow Pro (private repository).** This is the commercial edition. The public AGPL edition is generated from it with `scripts/export-community.sh` and published at [Mahmutcano/ferroflow](https://github.com/Mahmutcano/ferroflow); its README lives in `editions/community/README.md`.
+
 # Ferroflow
 
 **AI workflow automation in a single Rust binary.** A self-hosted alternative to n8n, Make and Zapier with an n8n-style editor: left-to-right canvas, a three-panel step editor with drag-and-drop expressions, AI agents with tools and memory, encrypted credentials and ready-made app steps. No Node.js, no Redis and no Postgres are needed to get started.

@@ -1,0 +1,9 @@
+target
+target-community
+ui/node_modules
+ui/dist
+*.db
+*.db-*
+*.key
+.env
+.git

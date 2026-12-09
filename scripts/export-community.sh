@@ -18,7 +18,7 @@ find "$OUT" -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +
 
 tar -C "$ROOT" \
   --exclude=./.git --exclude=./target --exclude=./ui/node_modules --exclude=./ui/dist --exclude=./ui/tsconfig.tsbuildinfo --exclude=./target-community \
-  --exclude=./editions --exclude=./scripts --exclude=./STRATEGY.md --exclude=./LICENSE \
+  --exclude=./editions --exclude=./scripts --exclude=./.github/workflows/community-export.yml --exclude=./STRATEGY.md --exclude=./LICENSE \
   --exclude=./src/pro --exclude=./ui/src/pro \
   --exclude=./docs/prompt-builder.png --exclude=./docs/ai-proposal.png --exclude=./docs/n8n-import.png \
   --exclude='*.db' --exclude='*.db-*' --exclude='*.key' --exclude=./.env \
