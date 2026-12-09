@@ -78,6 +78,14 @@ docker run -p 7878:7878 -v ferroflow-data:/data -e OPENAI_API_KEY=sk-... ferrofl
 
 Two example workflows are created on the first start. **Order triage** runs fully offline. **AI lead triage** needs an LLM key.
 
+## Sign in, roles and audit log
+
+The first visit creates the owner account; after that everyone signs in. Roles: **owner**, **admin**, **editor**, **viewer** (read-only). Passwords use Argon2id, sessions are HttpOnly cookies stored only as SHA-256 hashes, state-changing calls need the `x-ferro-csrf` header, failed sign-ins are throttled (8 per 15 minutes per email). **Pro** records every sign-in and change (workflows, credentials, AI settings, users, marketplace installs) with user and IP in the **Audit log** (account menu, owners and admins).
+
+## Marketplace
+
+Built-in catalog of ready-made automations in `marketplace/catalog.json` (13 items; free and Pro). `FERRO_MARKETPLACE_URL` adds a remote catalog in the same format — the basis for selling automations later. Installing copies the workflow inactive, with unique names and webhook paths. Pro items return 402 on the community edition.
+
 ## Connecting an AI model
 
 The first time the editor opens it asks which model to use; later you change it from **AI settings** at the bottom of the sidebar. The dot there is green when AI steps can run.
@@ -99,6 +107,9 @@ AI steps resolve their model in this order: the step's own credential → AI set
 |---|---|---|
 | `PORT` | `7878` | HTTP port |
 | `FERRO_DB` | `ferroflow.db` | SQLite file |
+| `FERRO_SECURE_COOKIE` | off | `1` behind HTTPS: marks the session cookie Secure |
+| `FERRO_TRUST_PROXY` | off | `1` behind a reverse proxy: take the client IP from X-Forwarded-For |
+| `FERRO_MARKETPLACE_URL` | – | Remote marketplace catalog (JSON) |
 | `FERRO_ENCRYPTION_KEY` | generated | 32-byte key (base64) for the credential vault. If unset, a key is created next to the database as `<db>.key`; back it up together with the database. |
 | `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` | – | Fallback when no model is connected in AI settings. |
 | `FERRO_*` | – | Every variable with this prefix is available in expressions as `env.NAME`, e.g. `{{ env.FERRO_SLACK_WEBHOOK }}` |
@@ -156,6 +167,8 @@ src/nodes.rs    built-in steps (HTTP, LLM, AI Agent, script, if, set…)
 src/apps.rs     app steps (Slack, Telegram, Sheets, Notion, Postgres…)
 src/vault.rs    AES-256-GCM credential encryption
 src/ai.rs       workspace AI model settings and connection test
+src/auth.rs     sign-in, sessions, users, roles, CSRF, audit hook
+src/marketplace.rs  ready-made automations
 src/pro/        edition hook (Pro: prompt builder, n8n importer; community: stub)
 src/expr.rs     {{ }} template engine on Rhai
 src/api.rs      REST API, webhooks, embedded editor

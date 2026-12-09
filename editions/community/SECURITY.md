@@ -8,6 +8,7 @@ You will get a reply as soon as possible; fixes are released as a new version an
 
 ## Running Ferroflow safely
 
-- Ferroflow has no user accounts yet. Do not expose the editor (port 7878) to the internet without a reverse proxy with authentication, a VPN, or a firewall. Only the `/webhook/...` paths need to be public.
+- Serve Ferroflow over HTTPS (for example behind a reverse proxy) and set `FERRO_SECURE_COOKIE=1`. Prefer keeping the editor on an internal network or VPN; only the `/webhook/...` paths need to be public.
+- Use strong passwords, give people the lowest role they need (viewer, editor), and deactivate accounts of people who leave.
 - Back up the database together with its encryption key (`<db>.key` or `FERRO_ENCRYPTION_KEY`); without the key, saved credentials cannot be decrypted.
 - Treat SQL in the Postgres step and URLs in the HTTP step as code: do not insert untrusted input into them directly.

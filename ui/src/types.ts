@@ -110,3 +110,14 @@ export interface AiStatus {
   hasKey?: boolean;
   keyHint?: string;
 }
+
+export type Role = "owner" | "admin" | "editor" | "viewer";
+export interface User { id: string; email: string; name: string; role: Role; disabled: boolean; createdAt: string; lastLoginAt?: string | null }
+export interface AuthStatus { setupRequired: boolean; user: User | null; edition: "pro" | "community" }
+export interface AuditEntry { id: number; at: string; user: string | null; action: string; target: string | null; detail: string | null; ip: string | null }
+export interface MarketItem {
+  id: string; name: string; category: string; price: "free" | "pro"; summary: string; description: string;
+  setup: string[]; tags: string[]; author: string; kinds: string[]; steps: { kind: string; name: string }[]; locked: boolean;
+}
+export const canEdit = (u?: User | null) => !!u && u.role !== "viewer";
+export const isAdmin = (u?: User | null) => !!u && (u.role === "owner" || u.role === "admin");

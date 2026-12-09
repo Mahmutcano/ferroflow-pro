@@ -1,6 +1,8 @@
 #![recursion_limit = "512"]
 mod ai;
 mod api;
+mod auth;
+mod marketplace;
 mod pro;
 mod apps;
 mod vault;
@@ -89,7 +91,7 @@ async fn main() -> anyhow::Result<()> {
     let addr = format!("0.0.0.0:{}", port);
     let listener = tokio::net::TcpListener::bind(&addr).await?;
     tracing::info!("Ferroflow running on http://localhost:{}", port);
-    axum::serve(listener, api::router(state)).await?;
+    axum::serve(listener, api::router(state).into_make_service_with_connect_info::<std::net::SocketAddr>()).await?;
     Ok(())
 }
 

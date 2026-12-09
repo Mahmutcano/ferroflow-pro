@@ -27,7 +27,18 @@ impl Db {
                id INTEGER PRIMARY KEY AUTOINCREMENT, session TEXT NOT NULL, role TEXT NOT NULL,
                content TEXT NOT NULL, created_at TEXT NOT NULL);
              CREATE INDEX IF NOT EXISTS ix_memory_session ON memory(session, id);
-             CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);",
+             CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+             CREATE TABLE IF NOT EXISTS users (
+               id TEXT PRIMARY KEY, email TEXT NOT NULL UNIQUE COLLATE NOCASE, name TEXT NOT NULL,
+               password_hash TEXT NOT NULL, role TEXT NOT NULL, disabled INTEGER NOT NULL DEFAULT 0,
+               created_at TEXT NOT NULL, last_login_at TEXT);
+             CREATE TABLE IF NOT EXISTS sessions (
+               token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL, created_at TEXT NOT NULL, expires_at TEXT NOT NULL);
+             CREATE INDEX IF NOT EXISTS ix_sessions_user ON sessions(user_id);
+             CREATE TABLE IF NOT EXISTS audit (
+               id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT NOT NULL, user_id TEXT, user_email TEXT,
+               action TEXT NOT NULL, target TEXT, detail TEXT, ip TEXT);
+             CREATE INDEX IF NOT EXISTS ix_audit_at ON audit(id DESC);",
         )?;
         Ok(Self { conn: Mutex::new(conn) })
     }
@@ -173,6 +184,140 @@ impl Db {
             params![session, role, content, chrono::Utc::now().to_rfc3339()],
         )?;
         Ok(())
+    }
+
+    // ---------- users & sessions
+
+    pub fn count_users(&self) -> Result<i64> {
+        Ok(self.conn.lock().unwrap().query_row("SELECT COUNT(*) FROM users", [], |r| r.get(0))?)
+    }
+
+    fn user_row(r: &rusqlite::Row) -> rusqlite::Result<crate::auth::User> {
+        Ok(crate::auth::User {
+            id: r.get(0)?, email: r.get(1)?, name: r.get(2)?, role: r.get(3)?,
+            disabled: r.get::<_, i64>(4)? != 0, created_at: r.get(5)?, last_login_at: r.get(6)?,
+        })
+    }
+
+    pub fn create_user(&self, u: &crate::auth::User, password_hash: &str) -> Result<()> {
+        self.conn.lock().unwrap().execute(
+            "INSERT INTO users (id, email, name, password_hash, role, disabled, created_at) VALUES (?1, ?2, ?3, ?4, ?5, 0, ?6)",
+            rusqlite::params![u.id, u.email, u.name, password_hash, u.role, u.created_at],
+        )?;
+        Ok(())
+    }
+
+    pub fn list_users(&self) -> Result<Vec<crate::auth::User>> {
+        let c = self.conn.lock().unwrap();
+        let mut st = c.prepare("SELECT id, email, name, role, disabled, created_at, last_login_at FROM users ORDER BY created_at")?;
+        let rows = st.query_map([], Self::user_row)?.collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    }
+
+    pub fn get_user(&self, id: &str) -> Result<Option<crate::auth::User>> {
+        let c = self.conn.lock().unwrap();
+        let mut st = c.prepare("SELECT id, email, name, role, disabled, created_at, last_login_at FROM users WHERE id = ?1")?;
+        let mut rows = st.query_map([id], Self::user_row)?;
+        Ok(rows.next().transpose()?)
+    }
+
+    /// (user, password hash) for a login attempt.
+    pub fn user_for_login(&self, email: &str) -> Result<Option<(crate::auth::User, String)>> {
+        let c = self.conn.lock().unwrap();
+        let mut st = c.prepare("SELECT id, email, name, role, disabled, created_at, last_login_at, password_hash FROM users WHERE email = ?1")?;
+        let mut rows = st.query_map([email], |r| Ok((Self::user_row(r)?, r.get::<_, String>(7)?)))?;
+        Ok(rows.next().transpose()?)
+    }
+
+    pub fn password_hash(&self, user_id: &str) -> Result<Option<String>> {
+        let c = self.conn.lock().unwrap();
+        let mut st = c.prepare("SELECT password_hash FROM users WHERE id = ?1")?;
+        let mut rows = st.query_map([user_id], |r| r.get::<_, String>(0))?;
+        Ok(rows.next().transpose()?)
+    }
+
+    pub fn update_user(&self, id: &str, name: &str, role: &str, disabled: bool) -> Result<()> {
+        self.conn.lock().unwrap().execute(
+            "UPDATE users SET name = ?2, role = ?3, disabled = ?4 WHERE id = ?1",
+            rusqlite::params![id, name, role, disabled as i64],
+        )?;
+        Ok(())
+    }
+
+    pub fn set_password(&self, id: &str, hash: &str) -> Result<()> {
+        self.conn.lock().unwrap().execute("UPDATE users SET password_hash = ?2 WHERE id = ?1", [id, hash])?;
+        Ok(())
+    }
+
+    pub fn delete_user(&self, id: &str) -> Result<()> {
+        let c = self.conn.lock().unwrap();
+        c.execute("DELETE FROM sessions WHERE user_id = ?1", [id])?;
+        c.execute("DELETE FROM users WHERE id = ?1", [id])?;
+        Ok(())
+    }
+
+    pub fn touch_login(&self, id: &str) -> Result<()> {
+        self.conn.lock().unwrap().execute("UPDATE users SET last_login_at = ?2 WHERE id = ?1", [id, &chrono::Utc::now().to_rfc3339()])?;
+        Ok(())
+    }
+
+    pub fn create_session(&self, token_hash: &str, user_id: &str, expires_at: &str) -> Result<()> {
+        let c = self.conn.lock().unwrap();
+        c.execute("DELETE FROM sessions WHERE expires_at < ?1", [chrono::Utc::now().to_rfc3339()])?;
+        c.execute(
+            "INSERT INTO sessions (token_hash, user_id, created_at, expires_at) VALUES (?1, ?2, ?3, ?4)",
+            [token_hash, user_id, &chrono::Utc::now().to_rfc3339(), expires_at],
+        )?;
+        Ok(())
+    }
+
+    /// The active (not expired, not disabled) user for a session.
+    pub fn session_user(&self, token_hash: &str) -> Result<Option<crate::auth::User>> {
+        let c = self.conn.lock().unwrap();
+        let mut st = c.prepare(
+            "SELECT u.id, u.email, u.name, u.role, u.disabled, u.created_at, u.last_login_at FROM sessions s
+             JOIN users u ON u.id = s.user_id WHERE s.token_hash = ?1 AND s.expires_at > ?2 AND u.disabled = 0",
+        )?;
+        let mut rows = st.query_map([token_hash, &chrono::Utc::now().to_rfc3339()], Self::user_row)?;
+        Ok(rows.next().transpose()?)
+    }
+
+    pub fn delete_session(&self, token_hash: &str) -> Result<()> {
+        self.conn.lock().unwrap().execute("DELETE FROM sessions WHERE token_hash = ?1", [token_hash])?;
+        Ok(())
+    }
+
+    pub fn delete_user_sessions(&self, user_id: &str, except: Option<&str>) -> Result<()> {
+        self.conn.lock().unwrap().execute(
+            "DELETE FROM sessions WHERE user_id = ?1 AND token_hash != ?2",
+            [user_id, except.unwrap_or("")],
+        )?;
+        Ok(())
+    }
+
+    // ---------- audit log (written by the Pro edition)
+
+    pub fn audit_insert(&self, user_id: Option<&str>, user_email: Option<&str>, action: &str, target: Option<&str>, detail: Option<&str>, ip: Option<&str>) -> Result<()> {
+        self.conn.lock().unwrap().execute(
+            "INSERT INTO audit (at, user_id, user_email, action, target, detail, ip) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            rusqlite::params![chrono::Utc::now().to_rfc3339(), user_id, user_email, action, target, detail, ip],
+        )?;
+        Ok(())
+    }
+
+    pub fn audit_list(&self, limit: i64, before: Option<i64>) -> Result<Vec<serde_json::Value>> {
+        let c = self.conn.lock().unwrap();
+        let mut st = c.prepare(
+            "SELECT id, at, user_email, action, target, detail, ip FROM audit WHERE id < ?1 ORDER BY id DESC LIMIT ?2",
+        )?;
+        let rows = st.query_map(rusqlite::params![before.unwrap_or(i64::MAX), limit], |r| {
+            Ok(serde_json::json!({
+                "id": r.get::<_, i64>(0)?, "at": r.get::<_, String>(1)?, "user": r.get::<_, Option<String>>(2)?,
+                "action": r.get::<_, String>(3)?, "target": r.get::<_, Option<String>>(4)?,
+                "detail": r.get::<_, Option<String>>(5)?, "ip": r.get::<_, Option<String>>(6)?,
+            }))
+        })?.collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
     }
 
     pub fn get_setting(&self, key: &str) -> Result<Option<String>> {

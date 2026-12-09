@@ -46,3 +46,44 @@ Lisans önerisi: Çekirdek **AGPL-3.0**, beyaz etiket ve ekip özellikleri ticar
 ## Dürüst riskler
 - n8n'in yüzlerce hazır entegrasyonu var, bizde 12 uygulama adımı ve HTTP adımı var. Bu açığı **şablonlar ve n8n içe aktarıcıyla** kapatacağız. Her servis için ayrı eklenti yazmayacağız.
 - Tek kişilik bir ekibin destek yükü büyük. Bu yüzden önce az sayıda ve ücretli ajansla başlıyoruz.
+
+---
+
+## Güncelleme (Aralık 2026): üç gelir kanalı
+
+**Düzeltme:** n8n'in AI Assistant'ı artık kendi sunucusunda kurulan sürümde de var (kullanıcı kendi anahtarını getiriyor). "Prompt ile kurma" tek başına ayırt edici değil; Pro'nun değeri n8n'den taşıma, denetim kaydı, Türkiye'ye özel entegrasyonlar ve kurumsal paket olmalı.
+
+### 1. Marketplace (hazır otomasyonlar)
+- v1 hazır: 13 şablon, ücretsiz/Pro ayrımı, `FERRO_MARKETPLACE_URL` ile uzak katalog.
+- Sırada: tek tek satılan ücretli şablonlar (lisans anahtarı), satıcı paneli, satış payı (%20–30), Türkiye'ye özel paketler (Paraşüt, Logo, Netgsm, İyzico, e-Fatura, Trendyol/Hepsiburada).
+
+### 2. Ferroflow Cloud (aylık abonelik, n8n/Make gibi)
+Gereken iş (tahmini 6–10 hafta):
+- Çok kiracılı yapı: workspace kavramı, her tabloda `workspace_id`, veri izolasyonu testleri.
+- Plan ve kota: aylık çalıştırma sayacı, sınır aşımında uyarı/durdurma.
+- Ödeme: İyzico (TR) + Stripe (yurt dışı), fatura/e-Arşiv entegrasyonu.
+- Kayıt, e-posta doğrulama, şifre sıfırlama e-postası, çalışma alanına davet.
+- Altyapı: Postgres'e geçiş seçeneği, kuyruk ve birden fazla worker, yedekleme, izleme.
+- Kurumsal sözleşme: KVKK aydınlatma metni, veri işleme sözleşmesi, Türkiye'de barındırma.
+
+### 3. Kurumsal / kamu / savunma (kendi sunucusunda, yerel AI)
+Ürün tarafında hazır olanlar: tek dosya kurulum, yerel model (Ollama), AES-256-GCM şifreli kimlik bilgileri, roller, oturum güvenliği, denetim kaydı (Pro), dışarıya veri göndermeyen çalışma.
+
+Ürün tarafında eksikler:
+- SSO: LDAP / Active Directory ve OIDC (kurumların ilk sorusu).
+- İnternetsiz (air-gapped) mod: dış ağ çağrılarını tek ayarla kapatma, marketplace'i yerel dosyadan okuma.
+- Veritabanının tamamının şifrelenmesi (şu an sadece kimlik bilgileri şifreli), yedekleme/geri yükleme.
+- Denetim kaydının dışa aktarımı (SIEM'e syslog/JSON), değiştirilemez kayıt.
+- Lisans anahtarı ve çevrimdışı lisans doğrulama.
+- Bağımsız sızma testi raporu, SBOM, kaynak kod emaneti (escrow) seçeneği.
+
+Kodla çözülmeyen şartlar (satış öncesi):
+- Kamu: Siber Güvenlik Başkanlığı'nın Bilgi ve İletişim Güvenliği Rehberi'ne uyum (kurum kendi denetimini yapar; tedarikçiden uyum belgeleri ve güvenlik dokümantasyonu ister). https://www.siberguvenlik.gov.tr
+- Savunma: gizlilik dereceli projelerde firma için Tesis Güvenlik Belgesi, çalışanlar için Kişi Güvenlik Belgesi (MSB). Süreç aylar sürer; ilk aşamada bir ana yüklenicinin alt yüklenicisi/çözüm ortağı olarak girmek daha gerçekçi.
+- Şirket yapısı, ISO 27001, referans müşteri ve kurumsal destek taahhüdü (SLA).
+
+### Önerilen sıra
+1. Bu ay: 3–5 Türk KOBİ'ye kurulum + bakım hizmeti (nakit akışı), marketplace içeriği.
+2. 1–3 ay: SSO (LDAP/AD), air-gapped mod, lisans anahtarı → ilk kurumsal pilot (özel sektör büyük firma).
+3. 3–6 ay: Cloud (çok kiracılı + İyzico) beta.
+4. 6 ay+: kamu/savunma için belgeler ve bir çözüm ortağı üzerinden ilk proje.

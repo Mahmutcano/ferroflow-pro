@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  Plus, Search, Trash2, KeyRound, FlaskConical, MessageSquare, Loader2, CheckCircle2, XCircle, Workflow as WfIcon, PanelLeftClose, PanelLeft, Undo2, Redo2, Sparkles, FileInput, Wand2,
+  Plus, Search, Trash2, KeyRound, FlaskConical, MessageSquare, Loader2, CheckCircle2, XCircle, Workflow as WfIcon, PanelLeftClose, PanelLeft, Undo2, Redo2, Sparkles, FileInput, Wand2, Store, Workflow as WorkflowsIcon, Eye,
 } from "lucide-react";
 import { api } from "./api";
 import { Canvas, nodeW, isTrigger, type AddContext } from "./Canvas";
@@ -10,7 +10,9 @@ import { CredentialsModal } from "./Credentials";
 import { ChatPanel } from "./ChatPanel";
 import { AISetup, AiChip } from "./AISetup";
 import { PRO, Composer, ImportModal } from "./pro";
-import { NODE, type AiStatus, type Catalog, type Credential, type Execution, type ExecutionSummary, type FlowNode, type NodeRun, type NodeType, type Workflow } from "./types";
+import { AccountMenu, AuditModal, PasswordModal, UsersModal } from "./Account";
+import { Marketplace } from "./Marketplace";
+import { NODE, canEdit, isAdmin, type AiStatus, type User, type Catalog, type Credential, type Execution, type ExecutionSummary, type FlowNode, type NodeRun, type NodeType, type Workflow } from "./types";
 
 /** Ferroflow mark: an "F" drawn as a small workflow graph; the clay dot is the trigger. */
 function FerroMark({ size = 26 }: { size?: number }) {
@@ -57,7 +59,14 @@ const ago = (iso: string) => {
   return new Date(iso).toLocaleDateString();
 };
 
-export default function App() {
+export default function App({ user, edition, onSignedOut }: { user: User; edition: string; onSignedOut: () => void }) {
+  const editable = canEdit(user);
+  const admin = isAdmin(user);
+  const [view, setView] = useState<"editor" | "marketplace">("editor");
+  const [pwModal, setPwModal] = useState(false);
+  const [usersModal, setUsersModal] = useState(false);
+  const [auditModal, setAuditModal] = useState(false);
+  const openAiSettings = () => (admin ? setAiModal(true) : notify("err", "Only an owner or admin can change AI settings."));
   const [catalog, setCatalog] = useState<Catalog | null>(null);
   const [list, setList] = useState<Workflow[]>([]);
   const [wf, setWf] = useState<Workflow | null>(null);
@@ -95,6 +104,12 @@ export default function App() {
   const notify = (kind: "ok" | "err", text: string) => {
     setToast({ kind, text });
     window.setTimeout(() => setToast(null), 3400);
+  };
+
+  const signOut = async () => {
+    if (dirty && !confirm("You have unsaved changes. Sign out anyway?")) return;
+    try { await api.logout(); } catch { /* session may already be gone */ }
+    onSignedOut();
   };
 
   /** Apply an edit made by the user and record it for undo. */
@@ -160,7 +175,7 @@ export default function App() {
           // First visit without any model: ask once.
           let asked = false;
           try { asked = localStorage.getItem("ferro.aiAsked") === "1"; localStorage.setItem("ferro.aiAsked", "1"); } catch { /* storage unavailable */ }
-          if (!st.configured && !asked) setAiModal(true);
+          if (!st.configured && !asked && admin) setAiModal(true);
         }).catch(() => {});
         const l = await refresh();
         if (l[0]) open(l[0]);
@@ -193,7 +208,7 @@ export default function App() {
       setLastRun(ex);
       if (ex.status === "error") {
         const msg = ex.nodeRuns.find((r) => r.error)?.error ?? ex.error ?? "";
-        if (msg.includes("AI is not set up") || msg.includes("missing API key")) setAiModal(true);
+        if ((msg.includes("AI is not set up") || msg.includes("missing API key")) && admin) setAiModal(true);
       }
       if (wf.id) refresh();
     } catch (e: any) {
@@ -284,7 +299,7 @@ export default function App() {
   /** Ask the AI for a new or changed workflow and show it as a proposal the user keeps or discards. */
   const buildWithAi = async (prompt: string, error?: string) => {
     if (!wf) return;
-    if (!ai?.configured) { setAiModal(true); return; }
+    if (!ai?.configured) { openAiSettings(); return; }
     setBuilding(true);
     setNdv(null);
     setCreator(null);
@@ -359,7 +374,7 @@ export default function App() {
       const typing = ["INPUT", "TEXTAREA", "SELECT"].includes((e.target as HTMLElement).tagName);
       if ((e.metaKey || e.ctrlKey) && e.key === "s") { e.preventDefault(); save(); return; }
       if ((e.metaKey || e.ctrlKey) && e.key === "Enter") { e.preventDefault(); run(); return; }
-      if (typing || ndv || credModal || aiModal || importOpen || tab !== "editor") return;
+      if (typing || ndv || credModal || aiModal || importOpen || tab !== "editor" || view !== "editor" || !editable) return;
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z") { e.preventDefault(); if (e.shiftKey) redo(); else undo(); return; }
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "y") { e.preventDefault(); redo(); return; }
       if ((e.key === "Delete" || e.key === "Backspace") && selected) { e.preventDefault(); deleteNode(selected); }
@@ -406,7 +421,11 @@ export default function App() {
         </div>
         {side ? (
           <>
-            <button className="btn primary block" onClick={newWorkflow}><Plus size={15} /> Create workflow</button>
+            {editable && <button className="btn primary block" onClick={() => { setView("editor"); newWorkflow(); }}><Plus size={15} /> Create workflow</button>}
+            <div className="side-nav">
+              <button className={`side-link ${view === "editor" ? "on" : ""}`} onClick={() => setView("editor")}><WorkflowsIcon size={15} /> Workflows</button>
+              <button className={`side-link ${view === "marketplace" ? "on" : ""}`} onClick={() => setView("marketplace")}><Store size={15} /> Marketplace</button>
+            </div>
             <label className="side-search">
               <Search size={14} aria-hidden="true" />
               <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search workflows" aria-label="Search workflows" />
@@ -415,33 +434,43 @@ export default function App() {
             <ul className="wf-list">
               {filtered.map((w) => (
                 <li key={w.id} className={wf?.id === w.id ? "on" : ""}>
-                  <button className="wf-item" onClick={() => (dirty && !confirm("Discard unsaved changes?") ? null : open(w))}>
+                  <button className="wf-item" onClick={() => (dirty && !confirm("Discard unsaved changes?") ? null : (setView("editor"), open(w)))}>
                     <span className={`dot ${w.active ? "live" : ""}`} aria-label={w.active ? "Active" : "Inactive"} />
                     <span className="grow ellipsis">{w.name}</span>
                   </button>
-                  <button className="icon-btn hover-only" aria-label={`Delete ${w.name}`} onClick={() => removeWorkflow(w)}><Trash2 size={13} /></button>
+                  {editable && <button className="icon-btn hover-only" aria-label={`Delete ${w.name}`} onClick={() => removeWorkflow(w)}><Trash2 size={13} /></button>}
                 </li>
               ))}
               {!filtered.length && <li className="muted small pad">No workflows.</li>}
             </ul>
             <span className="grow" />
-            {PRO && <button className="side-link" onClick={() => setImportOpen(true)}><FileInput size={15} /> Import from n8n</button>}
-            <AiChip status={ai} onClick={() => setAiModal(true)} />
+            {PRO && editable && <button className="side-link" onClick={() => setImportOpen(true)}><FileInput size={15} /> Import from n8n</button>}
+            <AiChip status={ai} onClick={openAiSettings} />
             <button className="side-link" onClick={() => setCredModal({})}><KeyRound size={15} /> Credentials <span className="badge">{creds.length}</span></button>
+            <AccountMenu user={user} pro={edition === "pro"} onPassword={() => setPwModal(true)} onUsers={() => setUsersModal(true)} onAudit={() => setAuditModal(true)} onSignOut={signOut} />
           </>
         ) : (
           <>
             <button className="icon-btn big" onClick={newWorkflow} aria-label="Create workflow"><Plus size={17} /></button>
             <span className="grow" />
-            <AiChip status={ai} collapsed onClick={() => setAiModal(true)} />
+            <AiChip status={ai} collapsed onClick={openAiSettings} />
+            <button className="icon-btn big" onClick={() => setView("marketplace")} aria-label="Marketplace"><Store size={16} /></button>
             <button className="icon-btn big" onClick={() => setCredModal({})} aria-label="Credentials"><KeyRound size={16} /></button>
+            <AccountMenu user={user} collapsed pro={edition === "pro"} onPassword={() => setPwModal(true)} onUsers={() => setUsersModal(true)} onAudit={() => setAuditModal(true)} onSignOut={signOut} />
           </>
         )}
       </nav>
 
       {/* ---------- main */}
       <main className="main">
-        {wf ? (
+        {view === "marketplace" ? (
+          <Marketplace types={types} canInstall={editable} onInstalled={async (w) => {
+            await refresh();
+            open(w);
+            setView("editor");
+            notify("ok", "Installed. Connect the credentials in each step, then switch the workflow on.");
+          }} />
+        ) : wf ? (
           <>
             <header className="topbar">
               <div className="crumb">
@@ -460,10 +489,14 @@ export default function App() {
               <div className="top-actions">
                 <label className="switch" title="Active workflows run on their triggers (webhook, schedule, chat)">
                   <span className="small muted">{wf.active ? "Active" : "Inactive"}</span>
-                  <input type="checkbox" role="switch" checked={wf.active} onChange={toggleActive} aria-label="Active" />
+                  <input type="checkbox" role="switch" checked={wf.active} onChange={toggleActive} aria-label="Active" disabled={!editable} />
                   <span className="track"><span className="knob" /></span>
                 </label>
-                <button className={`btn ${dirty ? "primary" : ""}`} onClick={save} title="Save (Ctrl+S)">{dirty || !wf.id ? "Save" : "Saved"}</button>
+                {editable ? (
+                  <button className={`btn ${dirty ? "primary" : ""}`} onClick={save} title="Save (Ctrl+S)">{dirty || !wf.id ? "Save" : "Saved"}</button>
+                ) : (
+                  <span className="view-only"><Eye size={14} /> View only</span>
+                )}
               </div>
             </header>
 
@@ -481,15 +514,16 @@ export default function App() {
                   runs={runs}
                   running={running}
                   fitKey={fitKey}
-                  hideEmpty={PRO}
+                  hideEmpty={PRO || !editable}
+                  readOnly={!editable}
                 />
-                <button className="fab" onClick={() => setCreator(creator ? null : {})} aria-label="Open nodes panel" title="Add node (Tab)"><Plus size={20} /></button>
-                {PRO && wf.nodes.length === 0 && !creator && (
-                  <Composer mode="create" busy={building} aiReady={!!ai?.configured} onSubmit={(p) => buildWithAi(p)} onSetupAi={() => setAiModal(true)} onManual={() => setCreator({})} />
+                {editable && <button className="fab" onClick={() => setCreator(creator ? null : {})} aria-label="Open nodes panel" title="Add node (Tab)"><Plus size={20} /></button>}
+                {PRO && editable && wf.nodes.length === 0 && !creator && (
+                  <Composer mode="create" busy={building} aiReady={!!ai?.configured} onSubmit={(p) => buildWithAi(p)} onSetupAi={openAiSettings} onManual={() => setCreator({})} />
                 )}
-                {wf.nodes.length > 0 && (
+                {wf.nodes.length > 0 && editable && (
                   <div className="run-bar">
-                    {PRO && !proposal && <Composer mode="edit" busy={building} aiReady={!!ai?.configured} onSubmit={(p) => buildWithAi(p)} onSetupAi={() => setAiModal(true)} />}
+                    {PRO && editable && !proposal && <Composer mode="edit" busy={building} aiReady={!!ai?.configured} onSubmit={(p) => buildWithAi(p)} onSetupAi={openAiSettings} />}
                     <button className="btn run" onClick={run} disabled={running || building} title="Ctrl+Enter">
                       {running ? <Loader2 size={15} className="spin" /> : <FlaskConical size={15} />} Test workflow
                     </button>
@@ -518,7 +552,7 @@ export default function App() {
                     <span className="ellipsis" title={lastRun.nodeRuns.find((r) => r.error)?.error ?? ""}>
                       {lastRun.status === "success" ? "Workflow executed successfully" : `${lastRun.nodeRuns.find((r) => r.error)?.name ?? "Workflow"} failed — double-click it for details`} · {lastRun.durationMs} ms
                     </span>
-                    {PRO && lastRun.status === "error" && (
+                    {PRO && editable && lastRun.status === "error" && (
                       <button className="btn sm fix-btn" onClick={fixWithAi}><Wand2 size={13} /> Fix with AI</button>
                     )}
                   </div>
@@ -526,7 +560,7 @@ export default function App() {
                 {creator && catalog && (
                   <NodeCreator nodes={catalog.nodes} mode={creatorMode(creator)} onPick={addNode} onClose={() => setCreator(null)} />
                 )}
-                {chat && hasChat && <ChatPanel workflow={wf} aiReady={!!ai?.configured} onSetupAi={() => setAiModal(true)} onExecution={setLastRun} onClose={() => setChat(false)} />}
+                {chat && hasChat && <ChatPanel workflow={wf} aiReady={!!ai?.configured} onSetupAi={openAiSettings} onExecution={setLastRun} onClose={() => setChat(false)} />}
               </div>
             ) : (
               <div className="exec-view">
@@ -575,7 +609,7 @@ export default function App() {
           onNewCredential={(type, assign) => setCredModal({ type, assign })}
           onOpenChat={() => { setNdv(null); setChat(true); }}
           aiReady={!!ai?.configured}
-          onSetupAi={() => setAiModal(true)}
+          onSetupAi={openAiSettings}
           onClose={() => setNdv(null)}
         />
       )}
@@ -589,6 +623,10 @@ export default function App() {
           onClose={() => setCredModal(null)}
         />
       )}
+
+      {pwModal && <PasswordModal onClose={() => setPwModal(false)} notify={notify} />}
+      {usersModal && <UsersModal me={user} onClose={() => setUsersModal(false)} notify={notify} />}
+      {auditModal && <AuditModal onClose={() => setAuditModal(false)} />}
 
       {importOpen && <ImportModal onImport={importJson} onClose={() => setImportOpen(false)} />}
 

@@ -11,8 +11,23 @@ use serde_json::{json, Value};
 
 pub const EDITION: &str = "pro";
 
+/// Record a security-relevant event (Pro: audit log). Failures to write are logged, never fatal.
+pub fn audit(db: &crate::db::Db, user: Option<&crate::auth::User>, action: &str, target: Option<&str>, detail: Option<&str>, ip: Option<&str>) {
+    if let Err(e) = db.audit_insert(user.map(|u| u.id.as_str()), user.map(|u| u.email.as_str()), action, target, detail, ip) {
+        tracing::error!("audit write failed: {e}");
+    }
+}
+
+#[derive(Deserialize)]
+struct AuditQuery { limit: Option<i64>, before: Option<i64> }
+
+async fn audit_list(State(s): State<AppState>, axum::extract::Query(q): axum::extract::Query<AuditQuery>) -> R<Json<Vec<Value>>> {
+    Ok(Json(s.db.audit_list(q.limit.unwrap_or(100).clamp(1, 500), q.before)?))
+}
+
 pub fn routes() -> Router<AppState> {
     Router::new()
+        .route("/api/audit", axum::routing::get(audit_list))
         .route("/api/ai/build", post(ai_build))
         .route("/api/import/n8n", post(import_n8n))
 }

@@ -1,0 +1,1357 @@
+{
+ "version": 1,
+ "items": [
+  {
+   "id": "lead-scoring",
+   "name": "Score leads with AI, alert sales",
+   "category": "Sales",
+   "price": "free",
+   "summary": "Every form lead is scored 0–100 by AI; hot leads go to Slack and every lead lands in Google Sheets.",
+   "description": "Connect your website form or ad platform to the webhook. AI reads the message, scores intent and writes a one-line reason. Leads above 70 are posted to your sales channel; all leads are appended to a sheet so nothing is lost.",
+   "setup": [
+    "Slack credential and channel",
+    "Google service account and spreadsheet ID",
+    "Point your form at the webhook URL"
+   ],
+   "tags": [
+    "ai",
+    "crm",
+    "slack"
+   ],
+   "author": "Ferroflow",
+   "workflow": {
+    "name": "Score leads with AI, alert sales",
+    "nodes": [
+     {
+      "id": "t",
+      "kind": "trigger.webhook",
+      "name": "New lead",
+      "position": {
+       "x": 0,
+       "y": 160
+      },
+      "params": {
+       "path": "lead",
+       "method": "POST",
+       "sample": "{\n  \"body\": {\n    \"name\": \"Ada Lovelace\",\n    \"email\": \"ada@example.com\",\n    \"company\": \"Analytical Engines\",\n    \"message\": \"We need to automate our invoicing for 40 staff, can we get a demo this week?\"\n  }\n}"
+      }
+     },
+     {
+      "id": "s",
+      "kind": "ai.llm",
+      "name": "Score lead",
+      "position": {
+       "x": 220,
+       "y": 160
+      },
+      "params": {
+       "provider": "default",
+       "model": "",
+       "jsonMode": true,
+       "mergeInput": true,
+       "system": "You qualify B2B sales leads.",
+       "prompt": "Score this lead 0-100 for buying intent and give a short reason. Reply as JSON {\"score\": number, \"reason\": string}.\nName: {{ $json.body.name }}\nCompany: {{ $json.body.company }}\nMessage: {{ $json.body.message }}"
+      }
+     },
+     {
+      "id": "i",
+      "kind": "logic.if",
+      "name": "Hot lead?",
+      "position": {
+       "x": 440,
+       "y": 60
+      },
+      "params": {
+       "condition": "$json.ai.data.score >= 70"
+      }
+     },
+     {
+      "id": "k",
+      "kind": "app.slack",
+      "name": "Alert sales",
+      "position": {
+       "x": 660,
+       "y": 60
+      },
+      "params": {
+       "channel": "#sales",
+       "text": ":fire: Hot lead ({{ $json.ai.data.score }}): {{ $json.body.name }} — {{ $json.body.company }}\n{{ $json.ai.data.reason }}"
+      }
+     },
+     {
+      "id": "g",
+      "kind": "app.sheets",
+      "name": "Log every lead",
+      "position": {
+       "x": 440,
+       "y": 260
+      },
+      "params": {
+       "operation": "append",
+       "spreadsheetId": "",
+       "range": "Leads",
+       "row": "{{ [$now, $json.body.name, $json.body.email, $json.body.company, $json.ai.data.score] }}"
+      }
+     }
+    ],
+    "edges": [
+     {
+      "id": "t-main-s",
+      "source": "t",
+      "sourceHandle": "main",
+      "target": "s"
+     },
+     {
+      "id": "s-main-i",
+      "source": "s",
+      "sourceHandle": "main",
+      "target": "i"
+     },
+     {
+      "id": "i-true-k",
+      "source": "i",
+      "sourceHandle": "true",
+      "target": "k"
+     },
+     {
+      "id": "s-main-g",
+      "source": "s",
+      "sourceHandle": "main",
+      "target": "g"
+     }
+    ]
+   }
+  },
+  {
+   "id": "support-agent",
+   "name": "Customer support agent with order lookup",
+   "category": "Support",
+   "price": "free",
+   "summary": "A chat agent that answers customers and looks up orders in your system through an HTTP API.",
+   "description": "Remembers each conversation, calls your order API when the customer mentions an order number, and answers in the customer's language. Replace the demo URL with your own endpoint.",
+   "setup": [
+    "Connect an AI model in AI settings",
+    "Replace the order API URL with yours"
+   ],
+   "tags": [
+    "ai",
+    "chat",
+    "agent"
+   ],
+   "author": "Ferroflow",
+   "workflow": {
+    "name": "Customer support agent with order lookup",
+    "nodes": [
+     {
+      "id": "c",
+      "kind": "trigger.chat",
+      "name": "Customer message",
+      "position": {
+       "x": 0,
+       "y": 160
+      },
+      "params": {}
+     },
+     {
+      "id": "a",
+      "kind": "ai.agent",
+      "name": "Support agent",
+      "position": {
+       "x": 220,
+       "y": 160
+      },
+      "params": {
+       "provider": "default",
+       "model": "",
+       "system": "You are a friendly support agent for an online shop. Use the tools to look up orders. Never invent order data. Answer in the customer's language.",
+       "prompt": "{{ $json.chatInput }}",
+       "memory": true,
+       "sessionKey": "{{ $json.sessionId }}",
+       "memoryWindow": 12,
+       "maxIterations": 6,
+       "temperature": 0.3
+      }
+     },
+     {
+      "id": "o",
+      "kind": "http.request",
+      "name": "Look up order",
+      "position": {
+       "x": 260,
+       "y": 420
+      },
+      "params": {
+       "method": "GET",
+       "url": "https://api.example.com/orders/{{ $json.query }}",
+       "headers": {},
+       "query": {},
+       "timeoutSec": 15,
+       "failOnError": false,
+       "toolDescription": "Look up an order by its order number. Returns status and delivery date.",
+       "toolInputs": "query"
+      }
+     }
+    ],
+    "edges": [
+     {
+      "id": "c-main-a",
+      "source": "c",
+      "sourceHandle": "main",
+      "target": "a"
+     },
+     {
+      "id": "a-tool-o",
+      "source": "a",
+      "sourceHandle": "tool",
+      "target": "o"
+     }
+    ]
+   }
+  },
+  {
+   "id": "rss-digest",
+   "name": "Daily news digest by email",
+   "category": "Content",
+   "price": "free",
+   "summary": "Every weekday morning, read an RSS feed, let AI write a 5-bullet summary and email it.",
+   "description": "Good for market news, competitor blogs or regulation updates. Change the feed URL and recipients; the schedule runs at 06:00 UTC on weekdays.",
+   "setup": [
+    "SMTP / Gmail credential",
+    "Feed URL and recipient email"
+   ],
+   "tags": [
+    "ai",
+    "email",
+    "schedule"
+   ],
+   "author": "Ferroflow",
+   "workflow": {
+    "name": "Daily news digest by email",
+    "nodes": [
+     {
+      "id": "t",
+      "kind": "trigger.schedule",
+      "name": "Weekday mornings",
+      "position": {
+       "x": 0,
+       "y": 160
+      },
+      "params": {
+       "cron": "0 6 * * Mon-Fri"
+      }
+     },
+     {
+      "id": "r",
+      "kind": "app.rss",
+      "name": "Read feed",
+      "position": {
+       "x": 220,
+       "y": 160
+      },
+      "params": {
+       "url": "https://hnrss.org/frontpage",
+       "limit": 15
+      }
+     },
+     {
+      "id": "c",
+      "kind": "code.script",
+      "name": "Collect headlines",
+      "position": {
+       "x": 440,
+       "y": 160
+      },
+      "params": {
+       "code": "// Turn the feed items into one list for the AI\nlet lines = items.map(|i| \"- \" + i.title + \" (\" + i.link + \")\");\n[#{ list: lines }]"
+      }
+     },
+     {
+      "id": "s",
+      "kind": "ai.llm",
+      "name": "Summarize",
+      "position": {
+       "x": 660,
+       "y": 160
+      },
+      "params": {
+       "provider": "default",
+       "model": "",
+       "prompt": "Write a 5-bullet morning briefing from these headlines. Keep each bullet under 25 words and keep the links.\n{{ $json.list }}"
+      }
+     },
+     {
+      "id": "e",
+      "kind": "app.email",
+      "name": "Email digest",
+      "position": {
+       "x": 880,
+       "y": 160
+      },
+      "params": {
+       "to": "team@example.com",
+       "subject": "Morning briefing — {{ $now }}",
+       "text": "{{ $json.text }}"
+      }
+     }
+    ],
+    "edges": [
+     {
+      "id": "t-main-r",
+      "source": "t",
+      "sourceHandle": "main",
+      "target": "r"
+     },
+     {
+      "id": "r-main-c",
+      "source": "r",
+      "sourceHandle": "main",
+      "target": "c"
+     },
+     {
+      "id": "c-main-s",
+      "source": "c",
+      "sourceHandle": "main",
+      "target": "s"
+     },
+     {
+      "id": "s-main-e",
+      "source": "s",
+      "sourceHandle": "main",
+      "target": "e"
+     }
+    ]
+   }
+  },
+  {
+   "id": "whatsapp-orders",
+   "name": "WhatsApp order confirmation + team alert",
+   "category": "E-commerce",
+   "price": "free",
+   "summary": "When an order arrives, confirm it to the customer on WhatsApp and notify your team on Telegram.",
+   "description": "Point your shop's order webhook here (WooCommerce, Shopify, Ticimax, İdeasoft or your own system). The customer gets an instant WhatsApp message; your team gets the order summary.",
+   "setup": [
+    "WhatsApp Cloud API credential",
+    "Telegram bot credential and chat ID",
+    "Point your shop's order webhook here"
+   ],
+   "tags": [
+    "whatsapp",
+    "telegram",
+    "orders"
+   ],
+   "author": "Ferroflow",
+   "workflow": {
+    "name": "WhatsApp order confirmation + team alert",
+    "nodes": [
+     {
+      "id": "t",
+      "kind": "trigger.webhook",
+      "name": "New order",
+      "position": {
+       "x": 0,
+       "y": 160
+      },
+      "params": {
+       "path": "order",
+       "method": "POST",
+       "sample": "{\n  \"body\": {\n    \"id\": \"A-1042\",\n    \"customer\": \"Ay\\u015fe Y\\u0131lmaz\",\n    \"phone\": \"905551112233\",\n    \"total\": 1249.9,\n    \"currency\": \"TRY\"\n  }\n}"
+      }
+     },
+     {
+      "id": "w",
+      "kind": "app.whatsapp",
+      "name": "Confirm to customer",
+      "position": {
+       "x": 220,
+       "y": 60
+      },
+      "params": {
+       "to": "{{ $json.body.phone }}",
+       "text": "Merhaba {{ $json.body.customer }}, {{ $json.body.id }} numaralı siparişiniz alındı. Toplam: {{ $json.body.total }} {{ $json.body.currency }}. Teşekkürler!"
+      }
+     },
+     {
+      "id": "g",
+      "kind": "app.telegram",
+      "name": "Notify team",
+      "position": {
+       "x": 220,
+       "y": 260
+      },
+      "params": {
+       "chatId": "",
+       "text": "🛒 New order {{ $json.body.id }} — {{ $json.body.customer }} — {{ $json.body.total }} {{ $json.body.currency }}"
+      }
+     },
+     {
+      "id": "r",
+      "kind": "flow.respond",
+      "name": "Reply to shop",
+      "position": {
+       "x": 440,
+       "y": 160
+      },
+      "params": {
+       "status": 200,
+       "body": "{ \"ok\": true }"
+      }
+     }
+    ],
+    "edges": [
+     {
+      "id": "t-main-w",
+      "source": "t",
+      "sourceHandle": "main",
+      "target": "w"
+     },
+     {
+      "id": "t-main-g",
+      "source": "t",
+      "sourceHandle": "main",
+      "target": "g"
+     },
+     {
+      "id": "w-main-r",
+      "source": "w",
+      "sourceHandle": "main",
+      "target": "r"
+     }
+    ]
+   }
+  },
+  {
+   "id": "github-triage",
+   "name": "Triage GitHub issues with AI",
+   "category": "Engineering",
+   "price": "free",
+   "summary": "New issues are labeled bug / feature / question by AI and posted to the right Slack channel.",
+   "description": "Add the webhook URL to your repository (Settings → Webhooks, event: Issues). AI classifies each new issue and suggests a priority.",
+   "setup": [
+    "Slack credential",
+    "GitHub repository webhook pointing here"
+   ],
+   "tags": [
+    "ai",
+    "github",
+    "slack"
+   ],
+   "author": "Ferroflow",
+   "workflow": {
+    "name": "Triage GitHub issues with AI",
+    "nodes": [
+     {
+      "id": "t",
+      "kind": "trigger.webhook",
+      "name": "GitHub issue",
+      "position": {
+       "x": 0,
+       "y": 160
+      },
+      "params": {
+       "path": "github-issue",
+       "method": "POST",
+       "sample": "{\n  \"body\": {\n    \"action\": \"opened\",\n    \"issue\": {\n      \"title\": \"Export fails on large files\",\n      \"body\": \"Exporting 200MB CSV crashes the app\",\n      \"html_url\": \"https://github.com/acme/app/issues/1\"\n    }\n  }\n}"
+      }
+     },
+     {
+      "id": "i",
+      "kind": "logic.if",
+      "name": "Newly opened?",
+      "position": {
+       "x": 220,
+       "y": 160
+      },
+      "params": {
+       "condition": "$json.body.action == \"opened\""
+      }
+     },
+     {
+      "id": "a",
+      "kind": "ai.llm",
+      "name": "Classify",
+      "position": {
+       "x": 440,
+       "y": 100
+      },
+      "params": {
+       "provider": "default",
+       "model": "",
+       "jsonMode": true,
+       "mergeInput": true,
+       "prompt": "Classify this GitHub issue. Reply as JSON {\"type\": \"bug\"|\"feature\"|\"question\", \"priority\": \"high\"|\"normal\"|\"low\", \"summary\": string}.\nTitle: {{ $json.body.issue.title }}\nBody: {{ $json.body.issue.body }}"
+      }
+     },
+     {
+      "id": "s",
+      "kind": "app.slack",
+      "name": "Post to Slack",
+      "position": {
+       "x": 660,
+       "y": 100
+      },
+      "params": {
+       "channel": "#dev-triage",
+       "text": "[{{ $json.ai.data.type }} · {{ $json.ai.data.priority }}] {{ $json.body.issue.title }}\n{{ $json.ai.data.summary }}\n{{ $json.body.issue.html_url }}"
+      }
+     }
+    ],
+    "edges": [
+     {
+      "id": "t-main-i",
+      "source": "t",
+      "sourceHandle": "main",
+      "target": "i"
+     },
+     {
+      "id": "i-true-a",
+      "source": "i",
+      "sourceHandle": "true",
+      "target": "a"
+     },
+     {
+      "id": "a-main-s",
+      "source": "a",
+      "sourceHandle": "main",
+      "target": "s"
+     }
+    ]
+   }
+  },
+  {
+   "id": "form-to-crm",
+   "name": "Form → HubSpot contact + welcome email",
+   "category": "Sales",
+   "price": "free",
+   "summary": "Create a HubSpot contact for every sign-up and send a personal welcome email.",
+   "description": "Works with any form that can call a webhook. The email is written by AI from the person's message, so it never sounds like a template.",
+   "setup": [
+    "HubSpot private app token",
+    "SMTP / Gmail credential"
+   ],
+   "tags": [
+    "crm",
+    "email",
+    "ai"
+   ],
+   "author": "Ferroflow",
+   "workflow": {
+    "name": "Form → HubSpot contact + welcome email",
+    "nodes": [
+     {
+      "id": "t",
+      "kind": "trigger.webhook",
+      "name": "Sign-up",
+      "position": {
+       "x": 0,
+       "y": 160
+      },
+      "params": {
+       "path": "signup",
+       "method": "POST",
+       "sample": "{\n  \"body\": {\n    \"firstname\": \"Mehmet\",\n    \"lastname\": \"Demir\",\n    \"email\": \"mehmet@example.com\",\n    \"company\": \"Demir Lojistik\",\n    \"message\": \"Interested in automating our shipment updates\"\n  }\n}"
+      }
+     },
+     {
+      "id": "h",
+      "kind": "app.hubspot",
+      "name": "Create contact",
+      "position": {
+       "x": 220,
+       "y": 60
+      },
+      "params": {
+       "email": "{{ $json.body.email }}",
+       "firstname": "{{ $json.body.firstname }}",
+       "lastname": "{{ $json.body.lastname }}",
+       "company": "{{ $json.body.company }}"
+      }
+     },
+     {
+      "id": "a",
+      "kind": "ai.llm",
+      "name": "Write welcome",
+      "position": {
+       "x": 220,
+       "y": 260
+      },
+      "params": {
+       "provider": "default",
+       "model": "",
+       "mergeInput": true,
+       "prompt": "Write a short, warm welcome email (max 80 words, no subject line) to {{ $json.body.firstname }} from {{ $json.body.company }} who wrote: {{ $json.body.message }}. Sign as 'The team'."
+      }
+     },
+     {
+      "id": "e",
+      "kind": "app.email",
+      "name": "Send welcome",
+      "position": {
+       "x": 440,
+       "y": 260
+      },
+      "params": {
+       "to": "{{ $json.body.email }}",
+       "subject": "Welcome, {{ $json.body.firstname }}!",
+       "text": "{{ $json.ai.text }}"
+      }
+     }
+    ],
+    "edges": [
+     {
+      "id": "t-main-h",
+      "source": "t",
+      "sourceHandle": "main",
+      "target": "h"
+     },
+     {
+      "id": "t-main-a",
+      "source": "t",
+      "sourceHandle": "main",
+      "target": "a"
+     },
+     {
+      "id": "a-main-e",
+      "source": "a",
+      "sourceHandle": "main",
+      "target": "e"
+     }
+    ]
+   }
+  },
+  {
+   "id": "uptime-monitor",
+   "name": "Website uptime monitor",
+   "category": "Operations",
+   "price": "free",
+   "summary": "Check a website every 5 minutes and alert on Telegram when it is down or slow.",
+   "description": "Simple, self-hosted uptime monitoring. Add more URLs by duplicating the HTTP step.",
+   "setup": [
+    "Telegram bot credential and chat ID",
+    "The URL to monitor"
+   ],
+   "tags": [
+    "monitoring",
+    "telegram"
+   ],
+   "author": "Ferroflow",
+   "workflow": {
+    "name": "Website uptime monitor",
+    "nodes": [
+     {
+      "id": "t",
+      "kind": "trigger.schedule",
+      "name": "Every 5 minutes",
+      "position": {
+       "x": 0,
+       "y": 160
+      },
+      "params": {
+       "cron": "*/5 * * * *"
+      }
+     },
+     {
+      "id": "h",
+      "kind": "http.request",
+      "name": "Check site",
+      "position": {
+       "x": 220,
+       "y": 160
+      },
+      "params": {
+       "method": "GET",
+       "url": "https://example.com",
+       "headers": {},
+       "query": {},
+       "timeoutSec": 10,
+       "failOnError": false,
+       "continueOnFail": true
+      }
+     },
+     {
+      "id": "i",
+      "kind": "logic.if",
+      "name": "Down?",
+      "position": {
+       "x": 440,
+       "y": 160
+      },
+      "params": {
+       "condition": "$json.status == () || $json.status >= 400"
+      }
+     },
+     {
+      "id": "a",
+      "kind": "app.telegram",
+      "name": "Alert",
+      "position": {
+       "x": 660,
+       "y": 100
+      },
+      "params": {
+       "chatId": "",
+       "text": "🚨 example.com is down (status {{ $json.status }}) at {{ $now }}"
+      }
+     }
+    ],
+    "edges": [
+     {
+      "id": "t-main-h",
+      "source": "t",
+      "sourceHandle": "main",
+      "target": "h"
+     },
+     {
+      "id": "h-main-i",
+      "source": "h",
+      "sourceHandle": "main",
+      "target": "i"
+     },
+     {
+      "id": "h-error-i",
+      "source": "h",
+      "sourceHandle": "error",
+      "target": "i"
+     },
+     {
+      "id": "i-true-a",
+      "source": "i",
+      "sourceHandle": "true",
+      "target": "a"
+     }
+    ]
+   }
+  },
+  {
+   "id": "notion-reminders",
+   "name": "Content calendar reminders from Notion",
+   "category": "Content",
+   "price": "free",
+   "summary": "Every morning, read today's items from a Notion database and remind the team on Telegram.",
+   "description": "Keep your editorial or task calendar in Notion; Ferroflow pings the right people every morning.",
+   "setup": [
+    "Notion integration token (share the database with it)",
+    "Telegram bot credential and chat ID"
+   ],
+   "tags": [
+    "notion",
+    "telegram"
+   ],
+   "author": "Ferroflow",
+   "workflow": {
+    "name": "Content calendar reminders from Notion",
+    "nodes": [
+     {
+      "id": "t",
+      "kind": "trigger.schedule",
+      "name": "Every morning",
+      "position": {
+       "x": 0,
+       "y": 160
+      },
+      "params": {
+       "cron": "0 7 * * *"
+      }
+     },
+     {
+      "id": "n",
+      "kind": "app.notion",
+      "name": "Today's items",
+      "position": {
+       "x": 220,
+       "y": 160
+      },
+      "params": {
+       "operation": "query",
+       "databaseId": "",
+       "filter": ""
+      }
+     },
+     {
+      "id": "g",
+      "kind": "app.telegram",
+      "name": "Remind team",
+      "position": {
+       "x": 440,
+       "y": 160
+      },
+      "params": {
+       "chatId": "",
+       "text": "📅 Today: {{ $json.properties.Name.title[0].plain_text }}"
+      }
+     }
+    ],
+    "edges": [
+     {
+      "id": "t-main-n",
+      "source": "t",
+      "sourceHandle": "main",
+      "target": "n"
+     },
+     {
+      "id": "n-main-g",
+      "source": "n",
+      "sourceHandle": "main",
+      "target": "g"
+     }
+    ]
+   }
+  },
+  {
+   "id": "airtable-discord",
+   "name": "New Airtable record → Discord",
+   "category": "Community",
+   "price": "free",
+   "summary": "Poll an Airtable table every 15 minutes and announce new records in Discord.",
+   "description": "Useful for community sign-ups, event registrations or content submissions.",
+   "setup": [
+    "Airtable token, base ID and table",
+    "Discord webhook URL"
+   ],
+   "tags": [
+    "airtable",
+    "discord"
+   ],
+   "author": "Ferroflow",
+   "workflow": {
+    "name": "New Airtable record → Discord",
+    "nodes": [
+     {
+      "id": "t",
+      "kind": "trigger.schedule",
+      "name": "Every 15 minutes",
+      "position": {
+       "x": 0,
+       "y": 160
+      },
+      "params": {
+       "cron": "*/15 * * * *"
+      }
+     },
+     {
+      "id": "a",
+      "kind": "app.airtable",
+      "name": "Recent records",
+      "position": {
+       "x": 220,
+       "y": 160
+      },
+      "params": {
+       "operation": "list",
+       "baseId": "",
+       "table": "Submissions",
+       "filterFormula": "IS_AFTER(CREATED_TIME(), DATEADD(NOW(), -15, 'minutes'))"
+      }
+     },
+     {
+      "id": "d",
+      "kind": "app.discord",
+      "name": "Announce",
+      "position": {
+       "x": 440,
+       "y": 160
+      },
+      "params": {
+       "content": "👋 New submission: {{ $json.fields.Name }}"
+      }
+     }
+    ],
+    "edges": [
+     {
+      "id": "t-main-a",
+      "source": "t",
+      "sourceHandle": "main",
+      "target": "a"
+     },
+     {
+      "id": "a-main-d",
+      "source": "a",
+      "sourceHandle": "main",
+      "target": "d"
+     }
+    ]
+   }
+  },
+  {
+   "id": "weekly-kpi",
+   "name": "Weekly KPI report from your database",
+   "category": "Operations",
+   "price": "pro",
+   "summary": "Every Monday, query Postgres, let AI write the management summary and send it by email and Slack.",
+   "description": "Replace the SQL with your own metrics. AI compares the numbers with the week before and highlights what changed and why it matters. Runs fully on your server; with Ollama, no data leaves it.",
+   "setup": [
+    "Postgres connection string",
+    "SMTP / Gmail credential",
+    "Slack credential"
+   ],
+   "tags": [
+    "ai",
+    "postgres",
+    "reporting"
+   ],
+   "author": "Ferroflow",
+   "workflow": {
+    "name": "Weekly KPI report from your database",
+    "nodes": [
+     {
+      "id": "t",
+      "kind": "trigger.schedule",
+      "name": "Mondays 08:00",
+      "position": {
+       "x": 0,
+       "y": 160
+      },
+      "params": {
+       "cron": "0 8 * * Mon"
+      }
+     },
+     {
+      "id": "q",
+      "kind": "app.postgres",
+      "name": "Weekly numbers",
+      "position": {
+       "x": 220,
+       "y": 160
+      },
+      "params": {
+       "operation": "select",
+       "query": "SELECT date_trunc('week', created_at) AS week, count(*) AS orders, sum(total) AS revenue\nFROM orders WHERE created_at > now() - interval '14 days'\nGROUP BY 1 ORDER BY 1"
+      }
+     },
+     {
+      "id": "c",
+      "kind": "code.script",
+      "name": "Combine rows",
+      "position": {
+       "x": 440,
+       "y": 160
+      },
+      "params": {
+       "code": "[#{ rows: items }]"
+      }
+     },
+     {
+      "id": "a",
+      "kind": "ai.llm",
+      "name": "Write summary",
+      "position": {
+       "x": 660,
+       "y": 160
+      },
+      "params": {
+       "provider": "default",
+       "model": "",
+       "mergeInput": true,
+       "system": "You are a concise business analyst.",
+       "prompt": "Compare this week with last week and write a 4-sentence management summary with the key numbers:\n{{ to_json($json.rows) }}"
+      }
+     },
+     {
+      "id": "e",
+      "kind": "app.email",
+      "name": "Email management",
+      "position": {
+       "x": 880,
+       "y": 80
+      },
+      "params": {
+       "to": "management@example.com",
+       "subject": "Weekly KPI report",
+       "text": "{{ $json.ai.text }}"
+      }
+     },
+     {
+      "id": "s",
+      "kind": "app.slack",
+      "name": "Post to Slack",
+      "position": {
+       "x": 880,
+       "y": 260
+      },
+      "params": {
+       "channel": "#management",
+       "text": "📊 Weekly KPIs\n{{ $json.ai.text }}"
+      }
+     }
+    ],
+    "edges": [
+     {
+      "id": "t-main-q",
+      "source": "t",
+      "sourceHandle": "main",
+      "target": "q"
+     },
+     {
+      "id": "q-main-c",
+      "source": "q",
+      "sourceHandle": "main",
+      "target": "c"
+     },
+     {
+      "id": "c-main-a",
+      "source": "c",
+      "sourceHandle": "main",
+      "target": "a"
+     },
+     {
+      "id": "a-main-e",
+      "source": "a",
+      "sourceHandle": "main",
+      "target": "e"
+     },
+     {
+      "id": "a-main-s",
+      "source": "a",
+      "sourceHandle": "main",
+      "target": "s"
+     }
+    ]
+   }
+  },
+  {
+   "id": "approval-flow",
+   "name": "Large purchase approval flow",
+   "category": "Finance",
+   "price": "pro",
+   "summary": "Purchase requests above a limit are sent to managers for approval; small ones are approved automatically.",
+   "description": "Your purchasing form posts here. Requests under the limit are approved instantly; larger ones get an AI risk note and go to the approvers' channel, and the requester gets an immediate answer.",
+   "setup": [
+    "Slack credential",
+    "Set your approval limit in the If step"
+   ],
+   "tags": [
+    "finance",
+    "approval",
+    "ai"
+   ],
+   "author": "Ferroflow",
+   "workflow": {
+    "name": "Large purchase approval flow",
+    "nodes": [
+     {
+      "id": "t",
+      "kind": "trigger.webhook",
+      "name": "Purchase request",
+      "position": {
+       "x": 0,
+       "y": 160
+      },
+      "params": {
+       "path": "purchase",
+       "method": "POST",
+       "sample": "{\n  \"body\": {\n    \"requester\": \"Can Arslan\",\n    \"item\": \"12 laptops\",\n    \"amount\": 540000,\n    \"currency\": \"TRY\",\n    \"reason\": \"New engineering team\"\n  }\n}"
+      }
+     },
+     {
+      "id": "i",
+      "kind": "logic.if",
+      "name": "Over limit?",
+      "position": {
+       "x": 220,
+       "y": 160
+      },
+      "params": {
+       "condition": "$json.body.amount > 100000"
+      }
+     },
+     {
+      "id": "a",
+      "kind": "ai.llm",
+      "name": "Risk note",
+      "position": {
+       "x": 440,
+       "y": 60
+      },
+      "params": {
+       "provider": "default",
+       "model": "",
+       "mergeInput": true,
+       "prompt": "Write a 2-sentence risk note for this purchase request for a finance manager: {{ to_json($json.body) }}"
+      }
+     },
+     {
+      "id": "s",
+      "kind": "app.slack",
+      "name": "Ask approvers",
+      "position": {
+       "x": 660,
+       "y": 60
+      },
+      "params": {
+       "channel": "#approvals",
+       "text": "🧾 Approval needed: {{ $json.body.item }} — {{ $json.body.amount }} {{ $json.body.currency }} (by {{ $json.body.requester }})\n{{ $json.ai.text }}"
+      }
+     },
+     {
+      "id": "r1",
+      "kind": "flow.respond",
+      "name": "Pending",
+      "position": {
+       "x": 880,
+       "y": 60
+      },
+      "params": {
+       "status": 202,
+       "body": "{ \"status\": \"pending_approval\" }"
+      }
+     },
+     {
+      "id": "r2",
+      "kind": "flow.respond",
+      "name": "Auto-approved",
+      "position": {
+       "x": 440,
+       "y": 260
+      },
+      "params": {
+       "status": 200,
+       "body": "{ \"status\": \"approved\" }"
+      }
+     }
+    ],
+    "edges": [
+     {
+      "id": "t-main-i",
+      "source": "t",
+      "sourceHandle": "main",
+      "target": "i"
+     },
+     {
+      "id": "i-true-a",
+      "source": "i",
+      "sourceHandle": "true",
+      "target": "a"
+     },
+     {
+      "id": "a-main-s",
+      "source": "a",
+      "sourceHandle": "main",
+      "target": "s"
+     },
+     {
+      "id": "s-main-r1",
+      "source": "s",
+      "sourceHandle": "main",
+      "target": "r1"
+     },
+     {
+      "id": "i-false-r2",
+      "source": "i",
+      "sourceHandle": "false",
+      "target": "r2"
+     }
+    ]
+   }
+  },
+  {
+   "id": "onprem-doc-agent",
+   "name": "On-prem document Q&A agent (local AI)",
+   "category": "Enterprise",
+   "price": "pro",
+   "summary": "An internal assistant that answers from your own document search API using a local model — no data leaves your network.",
+   "description": "Designed for regulated teams: the agent uses Ollama on your server and calls your internal search endpoint as a tool. Conversations are remembered per user session and every run is logged.",
+   "setup": [
+    "Ollama on the Ferroflow server (e.g. ollama pull qwen2.5)",
+    "Your internal search API URL"
+   ],
+   "tags": [
+    "ai",
+    "on-prem",
+    "ollama",
+    "enterprise"
+   ],
+   "author": "Ferroflow",
+   "workflow": {
+    "name": "On-prem document Q&A agent (local AI)",
+    "nodes": [
+     {
+      "id": "c",
+      "kind": "trigger.chat",
+      "name": "Employee question",
+      "position": {
+       "x": 0,
+       "y": 160
+      },
+      "params": {}
+     },
+     {
+      "id": "a",
+      "kind": "ai.agent",
+      "name": "Document assistant",
+      "position": {
+       "x": 220,
+       "y": 160
+      },
+      "params": {
+       "provider": "ollama",
+       "model": "qwen2.5",
+       "baseUrl": "",
+       "system": "You answer employees' questions using only the documents returned by the search tool. Cite document titles. If the documents do not contain the answer, say so.",
+       "prompt": "{{ $json.chatInput }}",
+       "memory": true,
+       "sessionKey": "{{ $json.sessionId }}",
+       "memoryWindow": 10,
+       "maxIterations": 5,
+       "temperature": 0.1
+      }
+     },
+     {
+      "id": "s",
+      "kind": "http.request",
+      "name": "Search documents",
+      "position": {
+       "x": 260,
+       "y": 420
+      },
+      "params": {
+       "method": "GET",
+       "url": "http://intranet.local/search",
+       "headers": {},
+       "query": {
+        "q": "{{ $json.query }}"
+       },
+       "timeoutSec": 20,
+       "failOnError": false,
+       "toolDescription": "Search internal policy and contract documents. Input: a short search query.",
+       "toolInputs": "query"
+      }
+     }
+    ],
+    "edges": [
+     {
+      "id": "c-main-a",
+      "source": "c",
+      "sourceHandle": "main",
+      "target": "a"
+     },
+     {
+      "id": "a-tool-s",
+      "source": "a",
+      "sourceHandle": "tool",
+      "target": "s"
+     }
+    ]
+   }
+  },
+  {
+   "id": "incident-triage",
+   "name": "Security alert triage (local AI)",
+   "category": "Enterprise",
+   "price": "pro",
+   "summary": "Alerts from your SIEM are summarized and rated by a local model; critical ones page the on-call team.",
+   "description": "Send alerts from your SIEM or monitoring tool to the webhook. A local model rates severity and explains the alert in plain language; critical alerts go to email and Slack, and every run is kept in the execution history.",
+   "setup": [
+    "Ollama on the Ferroflow server",
+    "SMTP credential",
+    "Slack credential"
+   ],
+   "tags": [
+    "security",
+    "ai",
+    "on-prem",
+    "enterprise"
+   ],
+   "author": "Ferroflow",
+   "workflow": {
+    "name": "Security alert triage (local AI)",
+    "nodes": [
+     {
+      "id": "t",
+      "kind": "trigger.webhook",
+      "name": "SIEM alert",
+      "position": {
+       "x": 0,
+       "y": 160
+      },
+      "params": {
+       "path": "siem-alert",
+       "method": "POST",
+       "sample": "{\n  \"body\": {\n    \"rule\": \"Multiple failed admin logins\",\n    \"host\": \"fw-01\",\n    \"count\": 57,\n    \"source_ip\": \"203.0.113.7\"\n  }\n}"
+      }
+     },
+     {
+      "id": "a",
+      "kind": "ai.llm",
+      "name": "Rate severity",
+      "position": {
+       "x": 220,
+       "y": 160
+      },
+      "params": {
+       "provider": "ollama",
+       "model": "qwen2.5",
+       "jsonMode": true,
+       "mergeInput": true,
+       "system": "You are a SOC analyst.",
+       "prompt": "Rate this alert and explain it for the on-call engineer. Reply as JSON {\"severity\": \"critical\"|\"high\"|\"medium\"|\"low\", \"explanation\": string, \"next_step\": string}.\n{{ to_json($json.body) }}"
+      }
+     },
+     {
+      "id": "i",
+      "kind": "logic.if",
+      "name": "Critical?",
+      "position": {
+       "x": 440,
+       "y": 100
+      },
+      "params": {
+       "condition": "$json.ai.data.severity == \"critical\""
+      }
+     },
+     {
+      "id": "e",
+      "kind": "app.email",
+      "name": "Page on-call",
+      "position": {
+       "x": 660,
+       "y": 40
+      },
+      "params": {
+       "to": "oncall@example.com",
+       "subject": "CRITICAL: {{ $json.body.rule }} on {{ $json.body.host }}",
+       "text": "{{ $json.ai.data.explanation }}\n\nNext step: {{ $json.ai.data.next_step }}"
+      }
+     },
+     {
+      "id": "s",
+      "kind": "app.slack",
+      "name": "Alert channel",
+      "position": {
+       "x": 660,
+       "y": 200
+      },
+      "params": {
+       "channel": "#soc",
+       "text": "🚨 {{ $json.body.rule }} on {{ $json.body.host }}\n{{ $json.ai.data.explanation }}"
+      }
+     }
+    ],
+    "edges": [
+     {
+      "id": "t-main-a",
+      "source": "t",
+      "sourceHandle": "main",
+      "target": "a"
+     },
+     {
+      "id": "a-main-i",
+      "source": "a",
+      "sourceHandle": "main",
+      "target": "i"
+     },
+     {
+      "id": "i-true-e",
+      "source": "i",
+      "sourceHandle": "true",
+      "target": "e"
+     },
+     {
+      "id": "i-true-s",
+      "source": "i",
+      "sourceHandle": "true",
+      "target": "s"
+     }
+    ]
+   }
+  }
+ ]
+}

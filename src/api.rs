@@ -11,7 +11,6 @@ use include_dir::{include_dir, Dir};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{collections::HashMap, sync::Arc};
-use tower_http::cors::CorsLayer;
 
 static UI: Dir = include_dir!("$CARGO_MANIFEST_DIR/ui/dist");
 
@@ -49,6 +48,8 @@ pub fn router(state: AppState) -> Router {
     Router::new()
         .route("/api/health", get(|| async { Json(json!({ "ok": true, "version": env!("CARGO_PKG_VERSION"), "edition": crate::pro::EDITION })) }))
         .merge(crate::pro::routes())
+        .merge(crate::auth::routes())
+        .merge(crate::marketplace::routes())
         .route("/api/node-types", get(|| async { Json(catalog::catalog()) }))
         .route("/api/stats", get(stats))
         .route("/api/workflows", get(list_wf).post(create_wf))
@@ -66,7 +67,7 @@ pub fn router(state: AppState) -> Router {
         .route("/webhook/*path", any(webhook_live))
         .route("/webhook-test/*path", any(webhook_test))
         .fallback(static_ui)
-        .layer(CorsLayer::permissive())
+        .layer(axum::middleware::from_fn_with_state(state.clone(), crate::auth::guard))
         .with_state(state)
 }
 
@@ -229,6 +230,9 @@ async fn webhook(
 }
 
 async fn static_ui(uri: Uri) -> Response {
+    if uri.path().starts_with("/api/") {
+        return not_found("endpoint").into_response();
+    }
     let path = uri.path().trim_start_matches('/');
     let file = if path.is_empty() { None } else { UI.get_file(path) };
     let file = file.or_else(|| UI.get_file("index.html"));
