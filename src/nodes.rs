@@ -283,32 +283,53 @@ pub struct LlmCfg {
     pub max_tokens: u64,
 }
 
-/// Resolve provider, endpoint and key: a selected credential wins, then the env variable.
+/// Resolve provider, endpoint, key and model for an AI step.
+/// Order: the step's own credential → the workspace AI settings → server env vars.
 pub fn llm_cfg(p: &Value, rc: &RunCtx) -> Result<LlmCfg> {
-    let provider = s(p, "provider").unwrap_or("openai").to_string();
-    let model = s(p, "model").ok_or_else(|| anyhow!("model is required"))?.to_string();
-    let (mut key, mut base) = (String::new(), s(p, "baseUrl").map(|x| x.to_string()));
+    let asked = s(p, "provider").unwrap_or("default").to_string();
+    let mut provider = asked.clone();
+    let mut base = s(p, "baseUrl").map(|x| x.to_string());
+    let mut key = String::new();
+    let mut fallback_model = String::new();
+
+    let settings = match (&rc.db, &rc.vault) {
+        (Some(db), Some(v)) => crate::ai::load(db, v)?,
+        _ => None,
+    };
+
     if let Some(cid) = s(p, "credential") {
         let c = rc.credential(Some(cid))?;
         key = c.get("apiKey").and_then(|v| v.as_str()).unwrap_or("").to_string();
         if base.is_none() {
             base = c.get("baseUrl").and_then(|v| v.as_str()).filter(|x| !x.is_empty()).map(|x| x.to_string());
         }
+        if provider == "default" {
+            provider = if key.starts_with("sk-ant-") { "anthropic".into() } else { "openai".into() };
+        }
+    } else {
+        let pick = settings.clone().filter(|st| asked == "default" || st.provider == asked)
+            .or_else(|| crate::ai::from_env().filter(|st| asked == "default" || st.provider == asked));
+        match pick {
+            Some(st) => {
+                if provider == "default" { provider = st.provider.clone(); }
+                key = st.api_key.clone();
+                if base.is_none() && !st.base_url.trim().is_empty() { base = Some(st.base_url.clone()); }
+                fallback_model = st.model_or_default();
+            }
+            None if asked == "default" => bail!("AI is not set up yet. Open “AI settings” in the sidebar and add an OpenAI or Anthropic key, or connect a local Ollama."),
+            None => {}
+        }
     }
-    if key.is_empty() {
-        let env = s(p, "apiKeyEnv").map(|x| x.to_string()).unwrap_or_else(|| {
-            if provider == "anthropic" { "ANTHROPIC_API_KEY".into() } else { "OPENAI_API_KEY".into() }
-        });
-        key = std::env::var(&env).unwrap_or_default();
+    if crate::ai::needs_key(&provider) && key.is_empty() {
+        bail!("missing API key for {provider}: open “AI settings” or select a credential on this step");
     }
-    if key.is_empty() && provider != "openai_compatible" {
-        bail!("missing API key: select a credential or set {}", if provider == "anthropic" { "ANTHROPIC_API_KEY" } else { "OPENAI_API_KEY" });
-    }
-    let base = base.unwrap_or_else(|| {
-        if provider == "anthropic" { "https://api.anthropic.com/v1".into() } else { "https://api.openai.com/v1".into() }
-    });
+    let base = base.unwrap_or_else(|| crate::ai::default_base(&provider).to_string());
+    let model = s(p, "model").map(|x| x.to_string())
+        .unwrap_or_else(|| if fallback_model.is_empty() { crate::ai::default_model(&provider).to_string() } else { fallback_model });
+    // Ollama and other compatible servers speak the OpenAI wire format.
+    let wire = if provider == "anthropic" { "anthropic" } else { "openai" };
     Ok(LlmCfg {
-        provider,
+        provider: wire.to_string(),
         base: base.trim_end_matches('/').to_string(),
         key,
         model,

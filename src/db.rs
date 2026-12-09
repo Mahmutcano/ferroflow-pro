@@ -26,7 +26,8 @@ impl Db {
              CREATE TABLE IF NOT EXISTS memory (
                id INTEGER PRIMARY KEY AUTOINCREMENT, session TEXT NOT NULL, role TEXT NOT NULL,
                content TEXT NOT NULL, created_at TEXT NOT NULL);
-             CREATE INDEX IF NOT EXISTS ix_memory_session ON memory(session, id);",
+             CREATE INDEX IF NOT EXISTS ix_memory_session ON memory(session, id);
+             CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);",
         )?;
         Ok(Self { conn: Mutex::new(conn) })
     }
@@ -171,6 +172,26 @@ impl Db {
             "INSERT INTO memory (session, role, content, created_at) VALUES (?1,?2,?3,?4)",
             params![session, role, content, chrono::Utc::now().to_rfc3339()],
         )?;
+        Ok(())
+    }
+
+    pub fn get_setting(&self, key: &str) -> Result<Option<String>> {
+        let c = self.conn.lock().unwrap();
+        let mut st = c.prepare("SELECT value FROM settings WHERE key = ?1")?;
+        let mut rows = st.query([key])?;
+        Ok(match rows.next()? { Some(r) => Some(r.get(0)?), None => None })
+    }
+
+    pub fn set_setting(&self, key: &str, value: &str) -> Result<()> {
+        self.conn.lock().unwrap().execute(
+            "INSERT INTO settings (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            [key, value],
+        )?;
+        Ok(())
+    }
+
+    pub fn delete_setting(&self, key: &str) -> Result<()> {
+        self.conn.lock().unwrap().execute("DELETE FROM settings WHERE key = ?1", [key])?;
         Ok(())
     }
 

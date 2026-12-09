@@ -58,6 +58,8 @@ pub fn router(state: AppState) -> Router {
         .route("/api/executions/:id", get(get_ex))
         .route("/api/credentials", get(list_creds).post(create_cred))
         .route("/api/credentials/:id", axum::routing::put(update_cred).delete(delete_cred))
+        .route("/api/ai", get(ai_status).put(ai_save).delete(ai_clear))
+        .route("/api/ai/test", post(ai_test))
         .route("/api/chat", post(chat_draft))
         .route("/api/workflows/:id/chat", post(chat_saved))
         .route("/webhook/*path", any(webhook_live))
@@ -255,6 +257,36 @@ struct CredReq {
     ctype: String,
     #[serde(default)]
     data: Value,
+}
+
+async fn ai_status(State(s): State<AppState>) -> R<Json<Value>> {
+    Ok(Json(crate::ai::status(&s.db, &s.vault)?))
+}
+
+async fn ai_save(State(s): State<AppState>, Json(r): Json<crate::ai::AiSettings>) -> R<Json<Value>> {
+    crate::ai::save(&s.db, &s.vault, r).map_err(|e| ApiErr(StatusCode::BAD_REQUEST, e.to_string()))?;
+    Ok(Json(crate::ai::status(&s.db, &s.vault)?))
+}
+
+async fn ai_clear(State(s): State<AppState>) -> R<Json<Value>> {
+    crate::ai::clear(&s.db)?;
+    Ok(Json(crate::ai::status(&s.db, &s.vault)?))
+}
+
+/// Test a connection before saving. A blank key reuses the saved key for the same provider.
+async fn ai_test(State(s): State<AppState>, Json(mut r): Json<crate::ai::AiSettings>) -> R<Json<Value>> {
+    if r.api_key.trim().is_empty() {
+        if let Some(old) = crate::ai::load(&s.db, &s.vault)? {
+            if old.provider == r.provider { r.api_key = old.api_key; }
+        }
+    }
+    if crate::ai::needs_key(&r.provider) && r.api_key.trim().is_empty() {
+        return Ok(Json(json!({ "ok": false, "message": "Enter an API key first." })));
+    }
+    Ok(Json(match crate::ai::test(&s.http, &r).await {
+        Ok(models) => json!({ "ok": true, "models": models, "message": format!("Connected. {} model(s) available.", models.len()) }),
+        Err(e) => json!({ "ok": false, "message": e.to_string() }),
+    }))
 }
 
 async fn list_creds(State(s): State<AppState>) -> R<Json<Vec<Value>>> {

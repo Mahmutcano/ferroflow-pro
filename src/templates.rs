@@ -37,7 +37,7 @@ pub fn examples() -> Vec<Workflow> {
         { "id": "w1", "kind": "trigger.webhook", "name": "New lead", "position": { "x": 0, "y": 100 },
           "params": { "path": "new-lead", "method": "POST" } },
         { "id": "a1", "kind": "ai.llm", "name": "Score lead", "position": { "x": 220, "y": 100 },
-          "params": { "provider": "openai", "model": "gpt-4o-mini", "jsonMode": true, "mergeInput": true,
+          "params": { "provider": "default", "model": "", "jsonMode": true, "mergeInput": true,
             "system": "You qualify B2B sales leads. Return JSON: {\"score\": 0-100, \"reason\": string, \"reply\": string}.",
             "prompt": "Lead: {{ to_json(json.body) }}", "temperature": 0.1, "retries": 2 } },
         { "id": "i1", "kind": "logic.if", "name": "Hot lead?", "position": { "x": 440, "y": 100 },
@@ -63,7 +63,7 @@ pub fn examples() -> Vec<Workflow> {
       "nodes": [
         { "id": "c1", "kind": "trigger.chat", "name": "When chat message received", "position": { "x": 0, "y": 100 }, "params": {} },
         { "id": "a1", "kind": "ai.agent", "name": "Support agent", "position": { "x": 240, "y": 100 },
-          "params": { "provider": "openai", "model": "gpt-4o-mini",
+          "params": { "provider": "default", "model": "",
                       "system": "You are the support assistant of an online shop. Use the tools to look up orders. Be brief and friendly.",
                       "prompt": "{{ $json.chatInput }}", "memory": true, "sessionKey": "{{ $json.sessionId }}", "memoryWindow": 10, "maxIterations": 6, "temperature": 0.3 } },
         { "id": "t1", "kind": "code.script", "name": "Look up order", "position": { "x": 200, "y": 340 },

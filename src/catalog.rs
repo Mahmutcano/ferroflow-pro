@@ -8,11 +8,12 @@ fn cred(t: &str) -> Value {
 
 fn model_fields(default_prompt: &str) -> Vec<Value> {
     vec![
-        json!({ "key": "provider", "label": "Provider", "type": "select", "options": ["openai","anthropic","openai_compatible"], "default": "openai" }),
-        json!({ "key": "credential", "label": "Credential", "type": "credential", "credentialType": "llmApi",
-                "help": "Or leave empty to use OPENAI_API_KEY / ANTHROPIC_API_KEY from the server environment." }),
-        json!({ "key": "model", "label": "Model", "type": "text", "default": "gpt-4o-mini", "placeholder": "gpt-4o-mini · claude-haiku-5-5 · llama3.1" }),
-        json!({ "key": "baseUrl", "label": "Base URL", "type": "text", "placeholder": "http://localhost:11434/v1 (Ollama)", "help": "Only for OpenAI-compatible servers; leave empty otherwise." }),
+        json!({ "key": "provider", "label": "Model provider", "type": "select", "options": ["default","openai","anthropic","ollama","openai_compatible"], "default": "default",
+                "help": "“default” uses the model from AI settings (sidebar)." }),
+        json!({ "key": "model", "label": "Model", "type": "text", "default": "", "placeholder": "Leave empty for the AI settings model" }),
+        json!({ "key": "credential", "label": "Use a different key (optional)", "type": "credential", "credentialType": "llmApi",
+                "showIf": { "provider": ["openai","anthropic","openai_compatible"] } }),
+        json!({ "key": "baseUrl", "label": "Base URL", "type": "text", "placeholder": "http://localhost:11434/v1", "showIf": { "provider": ["ollama","openai_compatible"] } }),
         json!({ "key": "system", "label": "System message", "type": "textarea", "default": "You are a helpful assistant." }),
         json!({ "key": "prompt", "label": "Prompt (user message)", "type": "textarea", "default": default_prompt }),
     ]

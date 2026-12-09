@@ -56,6 +56,21 @@ docker run -p 7878:7878 -v ferroflow-data:/data -e OPENAI_API_KEY=sk-... ferrofl
 
 Two example workflows are created on the first start. **Order triage** runs fully offline. **AI lead triage** needs an LLM key.
 
+## Connecting an AI model
+
+The first time the editor opens it asks which model to use; later you change it from **AI settings** at the bottom of the sidebar. The dot there is green when AI steps can run.
+
+| Option | What the user enters | Cost |
+|---|---|---|
+| OpenAI | API key from platform.openai.com | Paid per use |
+| Anthropic (Claude) | API key from console.anthropic.com | Paid per use |
+| Ollama | Nothing — install Ollama on the same machine and run `ollama pull llama3.2` | Free |
+| Other OpenAI-compatible | Server address (+ key if needed): Groq, OpenRouter, LM Studio, vLLM… | Varies |
+
+**Test connection** lists the models the key can use, so a wrong key or a stopped Ollama shows up before saving. The key is stored encrypted and never sent back to the browser.
+
+AI steps resolve their model in this order: the step's own credential → AI settings → `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` on the server. A step left on provider **default** with an empty model uses the AI settings model.
+
 ## Configuration
 
 | Variable | Default | Purpose |
@@ -63,7 +78,7 @@ Two example workflows are created on the first start. **Order triage** runs full
 | `PORT` | `7878` | HTTP port |
 | `FERRO_DB` | `ferroflow.db` | SQLite file |
 | `FERRO_ENCRYPTION_KEY` | generated | 32-byte key (base64) for the credential vault. If unset, a key is created next to the database as `<db>.key`; back it up together with the database. |
-| `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` | – | Used by the AI model step. A step can point at another env var name. |
+| `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` | – | Fallback when no model is connected in AI settings. |
 | `FERRO_*` | – | Every variable with this prefix is available in expressions as `env.NAME`, e.g. `{{ env.FERRO_SLACK_WEBHOOK }}` |
 
 A `.env` file in the working directory is loaded automatically.
@@ -102,6 +117,8 @@ GET    /api/workflows/:id             PUT  /api/workflows/:id      DELETE /api/w
 POST   /api/workflows/:id/run         (body = input items)
 POST   /api/run                       { workflow, startNodeId?, input? }  run an unsaved draft
 GET    /api/executions?workflowId=…   GET  /api/executions/:id
+GET    /api/ai                        PUT /api/ai   DELETE /api/ai   (workspace AI model)
+POST   /api/ai/test                   { provider, apiKey?, baseUrl?, model? } → models
 POST   /api/chat                      { workflow, message, sessionId }  chat with a draft
 POST   /api/workflows/:id/chat        { message, sessionId }
 GET    /api/credentials               POST /api/credentials   PUT/DELETE /api/credentials/:id

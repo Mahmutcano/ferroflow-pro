@@ -8,7 +8,8 @@ import { NodeCreator } from "./NodeCreator";
 import { NDV } from "./NDV";
 import { CredentialsModal } from "./Credentials";
 import { ChatPanel } from "./ChatPanel";
-import { NODE, type Catalog, type Credential, type Execution, type ExecutionSummary, type FlowNode, type NodeRun, type NodeType, type Workflow } from "./types";
+import { AISetup, AiChip } from "./AISetup";
+import { NODE, type AiStatus, type Catalog, type Credential, type Execution, type ExecutionSummary, type FlowNode, type NodeRun, type NodeType, type Workflow } from "./types";
 
 /** Ferroflow mark: an "F" drawn as a small workflow graph; the clay dot is the trigger. */
 function FerroMark({ size = 26 }: { size?: number }) {
@@ -75,6 +76,8 @@ export default function App() {
   const [q, setQ] = useState("");
   const [side, setSide] = useState(true);
   const [fitKey, setFitKey] = useState("0");
+  const [ai, setAi] = useState<AiStatus | null>(null);
+  const [aiModal, setAiModal] = useState(false);
 
   const types = useMemo<Record<string, NodeType>>(() => Object.fromEntries((catalog?.nodes ?? []).map((t) => [t.kind, t])), [catalog]);
   const dirty = wf ? JSON.stringify(wf) !== saved : false;
@@ -111,6 +114,13 @@ export default function App() {
       try {
         setCatalog(await api.catalog());
         refreshCreds();
+        api.aiStatus().then((st) => {
+          setAi(st);
+          // First visit without any model: ask once.
+          let asked = false;
+          try { asked = localStorage.getItem("ferro.aiAsked") === "1"; localStorage.setItem("ferro.aiAsked", "1"); } catch { /* storage unavailable */ }
+          if (!st.configured && !asked) setAiModal(true);
+        }).catch(() => {});
         const l = await refresh();
         if (l[0]) open(l[0]);
       } catch (e: any) {
@@ -140,7 +150,11 @@ export default function App() {
     try {
       const ex = await api.run(wf);
       setLastRun(ex);
-      if (ex.status === "error") notify("err", ex.error || "A step failed — open it to see why");
+      if (ex.status === "error") {
+        const msg = ex.nodeRuns.find((r) => r.error)?.error ?? ex.error ?? "";
+        if (msg.includes("AI is not set up") || msg.includes("missing API key")) setAiModal(true);
+        notify("err", ex.error || "A step failed — open it to see why");
+      }
       if (wf.id) refresh();
     } catch (e: any) {
       notify("err", e.message);
@@ -312,12 +326,14 @@ export default function App() {
               {!filtered.length && <li className="muted small pad">No workflows.</li>}
             </ul>
             <span className="grow" />
+            <AiChip status={ai} onClick={() => setAiModal(true)} />
             <button className="side-link" onClick={() => setCredModal({})}><KeyRound size={15} /> Credentials <span className="badge">{creds.length}</span></button>
           </>
         ) : (
           <>
             <button className="icon-btn big" onClick={newWorkflow} aria-label="Create workflow"><Plus size={17} /></button>
             <span className="grow" />
+            <AiChip status={ai} collapsed onClick={() => setAiModal(true)} />
             <button className="icon-btn big" onClick={() => setCredModal({})} aria-label="Credentials"><KeyRound size={16} /></button>
           </>
         )}
@@ -380,7 +396,7 @@ export default function App() {
                 {creator && catalog && (
                   <NodeCreator nodes={catalog.nodes} mode={creatorMode(creator)} onPick={addNode} onClose={() => setCreator(null)} />
                 )}
-                {chat && hasChat && <ChatPanel workflow={wf} onExecution={setLastRun} onClose={() => setChat(false)} />}
+                {chat && hasChat && <ChatPanel workflow={wf} aiReady={!!ai?.configured} onSetupAi={() => setAiModal(true)} onExecution={setLastRun} onClose={() => setChat(false)} />}
               </div>
             ) : (
               <div className="exec-view">
@@ -428,6 +444,8 @@ export default function App() {
           onRun={() => run()}
           onNewCredential={(type, assign) => setCredModal({ type, assign })}
           onOpenChat={() => { setNdv(null); setChat(true); }}
+          aiReady={!!ai?.configured}
+          onSetupAi={() => setAiModal(true)}
           onClose={() => setNdv(null)}
         />
       )}
@@ -441,6 +459,8 @@ export default function App() {
           onClose={() => setCredModal(null)}
         />
       )}
+
+      {aiModal && <AISetup status={ai} onSaved={(st) => { setAi(st); notify("ok", st.configured ? "AI connected" : "AI disconnected"); }} onClose={() => setAiModal(false)} />}
 
       {toast && <div className={`toast ${toast.kind}`} role="status">{toast.text}</div>}
     </div>

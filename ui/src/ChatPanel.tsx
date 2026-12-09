@@ -7,7 +7,7 @@ interface Msg { role: "user" | "bot" | "error"; text: string; steps?: { tool: st
 
 const newSession = () => Math.random().toString(36).slice(2, 12);
 
-export function ChatPanel({ workflow, onExecution, onClose }: { workflow: Workflow; onExecution: (e: Execution) => void; onClose: () => void }) {
+export function ChatPanel({ workflow, onExecution, onClose, aiReady, onSetupAi }: { workflow: Workflow; onExecution: (e: Execution) => void; onClose: () => void; aiReady: boolean; onSetupAi: () => void }) {
   const [msgs, setMsgs] = useState<Msg[]>([]);
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
@@ -47,7 +47,13 @@ export function ChatPanel({ workflow, onExecution, onClose }: { workflow: Workfl
         <button className="icon-btn" aria-label="Close chat" onClick={onClose}><X size={15} /></button>
       </header>
       <div className="chat-log">
-        {msgs.length === 0 && <p className="muted small pad">Send a message to test your agent. Each message runs the workflow from the Chat trigger.</p>}
+        {!aiReady && (
+          <div className="ai-banner">
+            <span className="grow">Connect an AI model to chat with your agent.</span>
+            <button className="btn primary sm" onClick={onSetupAi}>Connect AI</button>
+          </div>
+        )}
+        {msgs.length === 0 && aiReady && <p className="muted small pad">Send a message to test your agent. Each message runs the workflow from the Chat trigger.</p>}
         {msgs.map((m, i) => (
           <div key={i} className={`bubble ${m.role}`}>
             {m.steps && m.steps.length > 0 && (

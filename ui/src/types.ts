@@ -100,3 +100,13 @@ export function itemsOf(run: NodeRun | undefined, handle?: string): any[] {
   return [];
 }
 export const isBranched = (run?: NodeRun) => !!run && !!run.output && typeof run.output === "object" && !Array.isArray(run.output);
+
+export interface AiStatus {
+  configured: boolean;
+  source: "settings" | "env" | "none";
+  provider?: string;
+  baseUrl?: string;
+  model?: string;
+  hasKey?: boolean;
+  keyHint?: string;
+}

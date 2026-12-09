@@ -16,6 +16,8 @@ interface Props {
   onRun: (nodeId: string) => void;
   onNewCredential: (type: string, assign: (id: string) => void) => void;
   onOpenChat?: () => void;
+  aiReady?: boolean;
+  onSetupAi?: () => void;
   onClose: () => void;
 }
 
@@ -49,7 +51,7 @@ function visible(f: Field, params: Record<string, any>) {
 }
 
 export function NDV(props: Props) {
-  const { node, type, catalog, workflow, runs, credentials, running, onChange, onRun, onNewCredential, onOpenChat, onClose } = props;
+  const { node, type, catalog, workflow, runs, credentials, running, onChange, onRun, onNewCredential, onOpenChat, aiReady, onSetupAi, onClose } = props;
   const chatWf = workflow.nodes.some((n) => n.kind === "trigger.chat");
   const exec = (id: string) => (chatWf && onOpenChat ? onOpenChat() : onRun(id));
   const [tab, setTab] = useState<"params" | "settings">("params");
@@ -187,6 +189,13 @@ export function NDV(props: Props) {
             </div>
             <div className="panel-body form">
               {tab === "params" && <p className="node-desc">{type.description}</p>}
+              {tab === "params" && node.kind.startsWith("ai.") && !aiReady && !node.params.credential && (params.provider ?? "default") === "default" && (
+                <div className="ai-banner">
+                  <AlertTriangle size={15} />
+                  <span className="grow">No AI model connected yet. This step can't run until you connect one.</span>
+                  <button className="btn primary sm" onClick={onSetupAi}>Connect AI</button>
+                </div>
+              )}
               {tab === "params" && fields.length === 0 && <p className="muted small">Nothing to configure.</p>}
               {fields.filter((f) => visible(f, params)).map((f) => (
                 <FieldInput

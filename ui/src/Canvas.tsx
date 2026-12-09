@@ -69,8 +69,8 @@ export function subtitle(n: FlowNode): string {
   switch (n.kind) {
     case "trigger.webhook": return `${p.method || "ANY"} /${String(p.path || "").replace(/^\//, "")}`;
     case "trigger.schedule": return p.cron || "";
-    case "ai.agent": return `${p.model || ""}${p.memory ? " · memory" : ""}`;
-    case "ai.llm": return p.model || "";
+    case "ai.agent": return `${p.model || "default model"}${p.memory ? " · memory" : ""}`;
+    case "ai.llm": return p.model || "default model";
     case "http.request": {
       try { return `${p.method || "GET"}: ${new URL(String(p.url)).host}`; } catch { return p.method || "GET"; }
     }

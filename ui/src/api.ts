@@ -1,4 +1,4 @@
-import type { Catalog, Credential, Execution, ExecutionSummary, Workflow } from "./types";
+import type { AiStatus, Catalog, Credential, Execution, ExecutionSummary, Workflow } from "./types";
 
 async function req<T>(method: string, url: string, body?: unknown): Promise<T> {
   const res = await fetch(url, {
@@ -24,6 +24,11 @@ export const api = {
     req<{ execution: Execution; reply: any }>("POST", "/api/chat", { workflow, message, sessionId }),
   executions: (workflowId: string) => req<ExecutionSummary[]>("GET", `/api/executions?workflowId=${workflowId}&limit=60`),
   execution: (id: string) => req<Execution>("GET", `/api/executions/${id}`),
+  aiStatus: () => req<AiStatus>("GET", "/api/ai"),
+  aiSave: (b: { provider: string; apiKey: string; baseUrl: string; model: string }) => req<AiStatus>("PUT", "/api/ai", b),
+  aiClear: () => req<AiStatus>("DELETE", "/api/ai"),
+  aiTest: (b: { provider: string; apiKey: string; baseUrl: string; model: string }) =>
+    req<{ ok: boolean; message: string; models?: string[] }>("POST", "/api/ai/test", b),
   credentials: () => req<Credential[]>("GET", "/api/credentials"),
   createCredential: (c: { name: string; type: string; data: Record<string, any> }) => req<Credential>("POST", "/api/credentials", c),
   updateCredential: (id: string, c: { name: string; type: string; data: Record<string, any> }) => req<Credential>("PUT", `/api/credentials/${id}`, c),

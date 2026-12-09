@@ -1,4 +1,5 @@
 #![recursion_limit = "512"]
+mod ai;
 mod api;
 mod apps;
 mod vault;
