@@ -87,85 +87,156 @@ export function PasswordModal({ onClose, notify }: { onClose: () => void; notify
   );
 }
 
+const ROLE_LABEL: Record<Role, string> = { owner: "Owner", admin: "Admin", editor: "Editor", viewer: "Viewer" };
+
+function tempPassword() {
+  const a = new Uint8Array(14);
+  crypto.getRandomValues(a);
+  return Array.from(a, (b) => "abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789"[b % 56]).join("");
+}
+
+function lastSeen(u: User) {
+  if (u.disabled) return "Deactivated";
+  if (!u.lastLoginAt) return "Never signed in";
+  const d = new Date(u.lastLoginAt);
+  const mins = (Date.now() - d.getTime()) / 60000;
+  if (mins < 2) return "Active now";
+  if (mins < 60) return `${Math.round(mins)} min ago`;
+  if (mins < 1440) return `${Math.round(mins / 60)} h ago`;
+  return d.toLocaleDateString();
+}
+
 export function UsersModal({ me, onClose, notify }: { me: User; onClose: () => void; notify: (kind: "ok" | "err", t: string) => void }) {
   useEscape(onClose);
   const [users, setUsers] = useState<User[] | null>(null);
   const [adding, setAdding] = useState(false);
-  const [form, setForm] = useState({ name: "", email: "", role: "editor" as Role, password: "" });
+  const [form, setForm] = useState({ name: "", email: "", role: "editor" as Role, password: tempPassword() });
   const [err, setErr] = useState<string | null>(null);
+  const [secret, setSecret] = useState<{ email: string; password: string } | null>(null);
+  const [copied, setCopied] = useState(false);
   const load = () => api.users().then(setUsers).catch((e) => setErr(e.message));
   useEffect(() => { load(); }, []);
   const roles: Role[] = me.role === "owner" ? ["owner", "admin", "editor", "viewer"] : ["admin", "editor", "viewer"];
 
   const act = async (fn: () => Promise<unknown>, ok?: string) => {
     setErr(null);
-    try { await fn(); if (ok) notify("ok", ok); load(); } catch (e: any) { setErr(e.message); }
+    try { await fn(); if (ok) notify("ok", ok); await load(); return true; } catch (e: any) { setErr(e.message); return false; }
   };
-  const tempPassword = () => {
-    const a = new Uint8Array(12); crypto.getRandomValues(a);
-    return Array.from(a, (b) => "abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789"[b % 56]).join("");
-  };
+  const showSecret = (email: string, password: string) => { setCopied(false); setSecret({ email, password }); };
 
   return (
     <div className="modal-backdrop" onMouseDown={onClose} role="presentation">
-      <div className="modal wide" role="dialog" aria-label="Users and roles" onMouseDown={(e) => e.stopPropagation()}>
-        <header className="modal-head"><h2>Users & roles</h2><span className="grow" /><button className="icon-btn" onClick={onClose} aria-label="Close"><X size={16} /></button></header>
+      <div className="modal users" role="dialog" aria-label="Users and roles" onMouseDown={(e) => e.stopPropagation()}>
+        <header className="modal-head">
+          <h2>Users & roles</h2><span className="grow" />
+          <button className="icon-btn" onClick={onClose} aria-label="Close"><X size={16} /></button>
+        </header>
         <div className="modal-body">
           {err && <div className="err-box" style={{ marginBottom: 12 }}>{err}</div>}
+
+          {secret && (
+            <div className="secret-box" role="status">
+              <div className="grow">
+                <b>Temporary password for {secret.email}</b>
+                <span className="muted small">Share it privately. It is shown only once; they can change it after signing in.</span>
+                <code className="secret">{secret.password}</code>
+              </div>
+              <div className="secret-actions">
+                <button className="btn sm" onClick={() => { navigator.clipboard?.writeText(secret.password); setCopied(true); }}>{copied ? "Copied" : "Copy"}</button>
+                <button className="icon-btn" onClick={() => setSecret(null)} aria-label="Dismiss"><X size={14} /></button>
+              </div>
+            </div>
+          )}
+
           {!users ? <Loader2 size={18} className="spin" /> : (
-            <table className="users-table">
-              <thead><tr><th>Name</th><th>Role</th><th>Last sign-in</th><th /></tr></thead>
-              <tbody>
-                {users.map((u) => {
-                  const locked = (u.role === "owner" && me.role !== "owner") || u.id === me.id;
-                  return (
-                    <tr key={u.id} className={u.disabled ? "disabled" : ""}>
-                      <td><b>{u.name}</b>{u.id === me.id && <span className="muted small"> (you)</span>}<br /><span className="muted small">{u.email}</span></td>
-                      <td>
-                        <select className="input sm" value={u.role} disabled={locked} aria-label={`Role of ${u.name}`}
-                          onChange={(e) => act(() => api.updateUser(u.id, { name: u.name, role: e.target.value, disabled: u.disabled }), "Role updated")}>
-                          {(locked ? [u.role] : roles).map((r) => <option key={r} value={r}>{r}</option>)}
+            <ul className="user-list" aria-label="Users">
+              <li className="user-row head" aria-hidden="true">
+                <span>Member</span><span>Role</span><span>Last sign-in</span><span />
+              </li>
+              {users.map((u) => {
+                const isMe = u.id === me.id;
+                const locked = isMe || (u.role === "owner" && me.role !== "owner");
+                return (
+                  <li key={u.id} className={`user-row ${u.disabled ? "off" : ""}`}>
+                    <span className="user-who">
+                      <span className="avatar sm">{initials(u)}</span>
+                      <span className="user-names">
+                        <span className="user-name">{u.name}{isMe && <span className="you">You</span>}</span>
+                        <span className="muted small ellipsis">{u.email}</span>
+                      </span>
+                    </span>
+                    <span>
+                      {locked ? (
+                        <span className={`role-badge ${u.role}`} title={ROLE_HELP[u.role]}>{ROLE_LABEL[u.role]}</span>
+                      ) : (
+                        <select className="input sm role-select" value={u.role} aria-label={`Role of ${u.name}`} title={ROLE_HELP[u.role]}
+                          onChange={(e) => act(() => api.updateUser(u.id, { name: u.name, role: e.target.value, disabled: u.disabled }), `${u.name} is now ${ROLE_LABEL[e.target.value as Role]}`)}>
+                          {roles.map((r) => <option key={r} value={r}>{ROLE_LABEL[r]}</option>)}
                         </select>
-                      </td>
-                      <td className="muted small">{u.disabled ? "Deactivated" : u.lastLoginAt ? new Date(u.lastLoginAt).toLocaleString() : "Never"}</td>
-                      <td className="row gap6 end">
-                        {!locked && <button className="btn sm" onClick={() => {
-                          const p = tempPassword();
-                          act(() => api.resetPassword(u.id, p)).then(() => prompt(`New temporary password for ${u.email} — share it privately:`, p));
-                        }}>Reset password</button>}
-                        {!locked && <button className="btn sm" onClick={() => act(() => api.updateUser(u.id, { name: u.name, role: u.role, disabled: !u.disabled }), u.disabled ? "User reactivated" : "User deactivated")}>
-                          {u.disabled ? "Reactivate" : "Deactivate"}</button>}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+                      )}
+                    </span>
+                    <span className={`muted small ${u.disabled ? "off-label" : ""}`}>{lastSeen(u)}</span>
+                    <span className="user-actions">
+                      {!locked && (
+                        <>
+                          <button className="btn sm" onClick={async () => {
+                            const p = tempPassword();
+                            if (await act(() => api.resetPassword(u.id, p), "Password reset; their sessions were signed out")) showSecret(u.email, p);
+                          }}>Reset password</button>
+                          <button className="btn sm" onClick={() => act(() => api.updateUser(u.id, { name: u.name, role: u.role, disabled: !u.disabled }), u.disabled ? `${u.name} reactivated` : `${u.name} deactivated`)}>
+                            {u.disabled ? "Reactivate" : "Deactivate"}
+                          </button>
+                        </>
+                      )}
+                    </span>
+                  </li>
+                );
+              })}
+            </ul>
           )}
 
           {adding ? (
             <form className="add-user form" onSubmit={async (e) => {
               e.preventDefault();
-              await act(() => api.createUser(form), `${form.email} added. Share the password privately.`);
-              setAdding(false); setForm({ name: "", email: "", role: "editor", password: "" });
+              const f = form;
+              if (await act(() => api.createUser(f), `${f.email} added`)) {
+                showSecret(f.email, f.password);
+                setAdding(false);
+                setForm({ name: "", email: "", role: "editor", password: tempPassword() });
+              }
             }}>
+              <h3 className="add-title">Add a member</h3>
               <div className="grid2">
-                <div className="field"><label className="field-label" htmlFor="u-name">Name</label><input id="u-name" className="input" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></div>
-                <div className="field"><label className="field-label" htmlFor="u-email">Email</label><input id="u-email" className="input" type="email" required value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} /></div>
-                <div className="field"><label className="field-label" htmlFor="u-role">Role</label>
-                  <select id="u-role" className="input" value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value as Role })}>
-                    {roles.map((r) => <option key={r} value={r}>{r} — {ROLE_HELP[r]}</option>)}
-                  </select></div>
-                <div className="field"><label className="field-label" htmlFor="u-pw">Temporary password</label>
-                  <div className="row gap6"><input id="u-pw" className="input mono" required value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} />
-                    <button type="button" className="btn sm" onClick={() => setForm({ ...form, password: tempPassword() })}>Generate</button></div></div>
+                <div className="field"><label className="field-label" htmlFor="u-name">Name</label>
+                  <input id="u-name" className="input" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} autoFocus /></div>
+                <div className="field"><label className="field-label" htmlFor="u-email">Email</label>
+                  <input id="u-email" className="input" type="email" required value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} /></div>
               </div>
-              <div className="row end gap8"><button type="button" className="btn ghost" onClick={() => setAdding(false)}>Cancel</button><button className="btn primary">Add user</button></div>
+              <div className="field">
+                <span className="field-label">Role</span>
+                <div className="role-picker" role="radiogroup" aria-label="Role">
+                  {roles.map((r) => (
+                    <button type="button" key={r} role="radio" aria-checked={form.role === r} className={`role-option ${form.role === r ? "on" : ""}`} onClick={() => setForm({ ...form, role: r })}>
+                      <b>{ROLE_LABEL[r]}</b><span>{ROLE_HELP[r]}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div className="field"><label className="field-label" htmlFor="u-pw">Temporary password</label>
+                <div className="pw-row">
+                  <input id="u-pw" className="input mono" required value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} />
+                  <button type="button" className="btn" onClick={() => setForm({ ...form, password: tempPassword() })}>Generate</button>
+                </div>
+                <div className="help">At least 10 characters. You will see it once more after adding, to share it.</div>
+              </div>
+              <div className="row end gap8">
+                <button type="button" className="btn ghost" onClick={() => setAdding(false)}>Cancel</button>
+                <button className="btn primary">Add member</button>
+              </div>
             </form>
           ) : (
-            <button className="btn primary" style={{ marginTop: 14 }} onClick={() => setAdding(true)}><Plus size={14} /> Add user</button>
+            <button className="btn primary" style={{ marginTop: 16 }} onClick={() => setAdding(true)}><Plus size={14} /> Add member</button>
           )}
-          <p className="muted small" style={{ marginTop: 14 }}>Roles — owner: everything · admin: everything except owners · editor: build and run workflows · viewer: read-only.</p>
         </div>
       </div>
     </div>
