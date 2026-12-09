@@ -25,6 +25,7 @@
 
 The throughput figure was measured on the first release (Linux x86-64, Python client sending 2,000 runs with 32 in parallel); size and memory on the current build. Re-run them on your own hardware before quoting them.
 
+<!-- pro:start -->
 ## Build with a prompt
 
 Describe the automation in plain words — in any language — and Ferroflow's AI proposes the steps on the canvas:
@@ -43,6 +44,7 @@ Uses the model connected in AI settings; a local Ollama model works too.
 
 Copy a workflow in n8n (`Ctrl+A`, `Ctrl+C`) and paste it onto the Ferroflow canvas, or use **Import from n8n** in the sidebar (paste or upload the `.json`). Triggers, HTTP Request, Edit Fields, If/Filter, Wait, Split Out, Respond to Webhook, AI Agent (with its model, memory and tools), Basic LLM and the app nodes are converted with their settings. n8n JavaScript Code nodes are kept as comments, and unknown nodes become deactivated placeholders, each listed in a warning so nothing is lost silently. Credentials must be chosen again (n8n does not export them).
 
+<!-- pro:end -->
 ## The editor
 
 - **Canvas:** left-to-right flow, square steps with real app logos (Slack, Telegram, Sheets, Notion…) and the name underneath, trigger steps with a rounded left edge, `+` on every free output, hover an edge to insert a step or delete the connection, item counts on edges after a run.
@@ -136,8 +138,6 @@ POST   /api/workflows/:id/run         (body = input items)
 POST   /api/run                       { workflow, startNodeId?, input? }  run an unsaved draft
 GET    /api/executions?workflowId=…   GET  /api/executions/:id
 GET    /api/ai                        PUT /api/ai   DELETE /api/ai   (workspace AI model)
-POST   /api/ai/build                  { prompt, workflow?, error? } → proposed workflow (not saved)
-POST   /api/import/n8n                n8n workflow JSON → Ferroflow workflow + warnings
 POST   /api/ai/test                   { provider, apiKey?, baseUrl?, model? } → models
 POST   /api/chat                      { workflow, message, sessionId }  chat with a draft
 POST   /api/workflows/:id/chat        { message, sessionId }
@@ -154,8 +154,7 @@ src/nodes.rs    built-in steps (HTTP, LLM, AI Agent, script, if, set…)
 src/apps.rs     app steps (Slack, Telegram, Sheets, Notion, Postgres…)
 src/vault.rs    AES-256-GCM credential encryption
 src/ai.rs       workspace AI model settings and connection test
-src/builder.rs  prompt → workflow: catalog-aware prompt, validation, auto-layout
-src/n8n.rs      n8n workflow importer
+src/pro/        edition hook (Pro: prompt builder, n8n importer; community: stub)
 src/expr.rs     {{ }} template engine on Rhai
 src/api.rs      REST API, webhooks, embedded editor
 src/db.rs       SQLite storage with per-workflow retention (last 500 runs)
@@ -169,10 +168,24 @@ ui/             React editor (built into the binary via include_dir)
 - Switch, Merge and Loop steps
 - Live-service test suite for every app step
 - Queue mode with several workers on Postgres
-- Import of n8n workflow JSON
 - Sub-workflows, loops, merge step, and a templates gallery
 - Users, roles and an audit log
 
 ## Testing status
 
-The prompt builder (create, edit, fix; against a mock model), the n8n importer (unit test with agent, tools, memory, If and unknown nodes), the engine, expressions, AI Agent loop (tool calls and memory, against a mock OpenAI-compatible server), credential encryption, the Discord step (against a local mock) and the editor flows (add steps, drag a field into a parameter, execute, chat, executions) are tested. The other app steps build their requests from each service's public API documentation but **have not yet been run against the live services**; try each with your own account before relying on it.
+The engine, expressions, AI Agent loop (tool calls and memory, against a mock OpenAI-compatible server), credential encryption, the Discord step (against a local mock) and the editor flows (add steps, drag a field into a parameter, execute, chat, executions) are tested. The other app steps build their requests from each service's public API documentation but **have not yet been run against the live services**; try each with your own account before relying on it.
+
+## Editions
+
+| | Community (this repo, AGPL-3.0) | Pro |
+|---|---|---|
+| Editor, engine, webhooks, schedules, run history | ✓ | ✓ |
+| AI Agent with tools and memory, Basic LLM, AI settings | ✓ | ✓ |
+| App steps, encrypted credentials, undo/redo | ✓ | ✓ |
+| Build and change workflows from a prompt | | ✓ |
+| Fix with AI after a failed run | | ✓ |
+| Import n8n workflows | | ✓ |
+
+## License
+
+<!-- community:license -->

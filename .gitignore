@@ -5,3 +5,6 @@
 *.db-shm
 *.db-wal
 .env
+*.key
+ui/tsconfig.tsbuildinfo
+/target-community

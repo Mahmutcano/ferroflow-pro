@@ -9,8 +9,7 @@ import { NDV } from "./NDV";
 import { CredentialsModal } from "./Credentials";
 import { ChatPanel } from "./ChatPanel";
 import { AISetup, AiChip } from "./AISetup";
-import { Composer } from "./Composer";
-import { ImportModal } from "./ImportModal";
+import { PRO, Composer, ImportModal } from "./pro";
 import { NODE, type AiStatus, type Catalog, type Credential, type Execution, type ExecutionSummary, type FlowNode, type NodeRun, type NodeType, type Workflow } from "./types";
 
 /** Ferroflow mark: an "F" drawn as a small workflow graph; the clay dot is the trigger. */
@@ -379,7 +378,7 @@ export default function App() {
       const el = e.target as HTMLElement;
       if (["INPUT", "TEXTAREA"].includes(el.tagName) || el.isContentEditable) return;
       const text = e.clipboardData?.getData("text") ?? "";
-      if (!text.includes('"nodes"') || !text.includes('"connections"')) return;
+      if (!PRO || !text.includes('"nodes"') || !text.includes('"connections"')) return;
       try {
         const json = JSON.parse(text);
         e.preventDefault();
@@ -426,7 +425,7 @@ export default function App() {
               {!filtered.length && <li className="muted small pad">No workflows.</li>}
             </ul>
             <span className="grow" />
-            <button className="side-link" onClick={() => setImportOpen(true)}><FileInput size={15} /> Import from n8n</button>
+            {PRO && <button className="side-link" onClick={() => setImportOpen(true)}><FileInput size={15} /> Import from n8n</button>}
             <AiChip status={ai} onClick={() => setAiModal(true)} />
             <button className="side-link" onClick={() => setCredModal({})}><KeyRound size={15} /> Credentials <span className="badge">{creds.length}</span></button>
           </>
@@ -482,15 +481,15 @@ export default function App() {
                   runs={runs}
                   running={running}
                   fitKey={fitKey}
-                  hideEmpty
+                  hideEmpty={PRO}
                 />
                 <button className="fab" onClick={() => setCreator(creator ? null : {})} aria-label="Open nodes panel" title="Add node (Tab)"><Plus size={20} /></button>
-                {wf.nodes.length === 0 && !creator && (
+                {PRO && wf.nodes.length === 0 && !creator && (
                   <Composer mode="create" busy={building} aiReady={!!ai?.configured} onSubmit={(p) => buildWithAi(p)} onSetupAi={() => setAiModal(true)} onManual={() => setCreator({})} />
                 )}
                 {wf.nodes.length > 0 && (
                   <div className="run-bar">
-                    {!proposal && <Composer mode="edit" busy={building} aiReady={!!ai?.configured} onSubmit={(p) => buildWithAi(p)} onSetupAi={() => setAiModal(true)} />}
+                    {PRO && !proposal && <Composer mode="edit" busy={building} aiReady={!!ai?.configured} onSubmit={(p) => buildWithAi(p)} onSetupAi={() => setAiModal(true)} />}
                     <button className="btn run" onClick={run} disabled={running || building} title="Ctrl+Enter">
                       {running ? <Loader2 size={15} className="spin" /> : <FlaskConical size={15} />} Test workflow
                     </button>
@@ -519,7 +518,7 @@ export default function App() {
                     <span className="ellipsis" title={lastRun.nodeRuns.find((r) => r.error)?.error ?? ""}>
                       {lastRun.status === "success" ? "Workflow executed successfully" : `${lastRun.nodeRuns.find((r) => r.error)?.name ?? "Workflow"} failed — double-click it for details`} · {lastRun.durationMs} ms
                     </span>
-                    {lastRun.status === "error" && (
+                    {PRO && lastRun.status === "error" && (
                       <button className="btn sm fix-btn" onClick={fixWithAi}><Wand2 size={13} /> Fix with AI</button>
                     )}
                   </div>

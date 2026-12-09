@@ -1,0 +1,10 @@
+Ferroflow Pro
+Copyright (c) 2026 Mahmut Can. All rights reserved.
+
+This repository (Ferroflow Pro) is proprietary software. No permission is granted
+to use, copy, modify, distribute, sublicense or sell it, in whole or in part,
+without a written license agreement with the copyright holder.
+
+The community edition of Ferroflow, generated from this repository with
+scripts/export-community.sh, is published separately under the GNU Affero
+General Public License v3.0 (see editions/community/LICENSE).
